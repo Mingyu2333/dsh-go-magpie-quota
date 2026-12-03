@@ -1,0 +1,481 @@
+// Magpie 余额 Demo 0.0.1：只读 Magpie 网关，不直接访问供应商。
+
+const DEFAULT_GATEWAY = 'http://127.0.0.1:3425'
+const QUOTA_PATH = '/v1/magpie/quotas'
+const MAX_RESPONSE_BYTES = 512 * 1024
+const MAX_PANEL_DATA_BYTES = 24 * 1024
+const MAX_PANEL_COMPONENTS = 100
+// App 的 accordion 最多显示 8 组；若项目更多，最后一组留作省略提示。
+const MAX_VISIBLE_ENTRIES = 8
+const MAX_WINDOWS_PER_ENTRY = 6
+const STALE_AFTER_MS = 5 * 60 * 1000
+
+// Demo 只使用进程内缓存；重启引擎后会重新从 Magpie 读取。
+const cache = {
+  entries: null,
+  readAt: null,
+  loading: false,
+  failed: false,
+}
+
+// 同一引擎内合并并发刷新，避免多会话同时点击时重复请求 Magpie。
+let inFlight = null
+const refreshRequested = new Set()
+
+const words = {
+  zh: {
+    initial: '尚未读取额度；点按“手动刷新”查询 Magpie。',
+    loading: '正在读取 Magpie…',
+    failed: '读取失败；仍展示上次缓存（可能已过期），请手动刷新。',
+    stale: '缓存已超过 5 分钟；仍显示旧数据，点按手动刷新获取最新结果。',
+    empty: 'Magpie 返回了空项目列表。',
+    count: (n) => `已读取 ${n} 项。`,
+    omitted: (n) => `部分项目因面板容量未显示（${n} 项）。`,
+    windowsOmitted: (n) => `部分额度窗口因面板容量未显示（${n} 个）。`,
+    expired: '已到期',
+    updated: '查询时间',
+    refresh: '手动刷新',
+    provider: '供应商',
+    account: '账户',
+    plan: '套餐',
+    kind: '类型',
+    balance: '余额／积分',
+    used: '已用',
+    remaining: '剩余',
+    reset: '额度重置',
+    expires: '即将到期',
+    expiryUnknownAmount: '到期数量未提供',
+    unlimited: '不限量',
+    noValue: '未提供可显示的额度字段',
+    badEntry: 'Magpie 返回了无法识别的项目',
+    noWindow: '没有额度窗口',
+    gatewayError: '无法连接 Magpie 网关。请确认网关运行，并检查 MAGPIE_GATEWAY_URL。',
+    formatError: 'Magpie 返回的数据格式暂不支持。',
+  },
+  en: {
+    initial: 'Not loaded yet. Tap “Refresh” to query Magpie.',
+    loading: 'Reading Magpie…',
+    failed: 'Read failed. Previously cached data, if any, is retained and may be stale; refresh manually.',
+    stale: 'Cache is older than five minutes; old data remains visible. Tap refresh to update it.',
+    empty: 'Magpie returned an empty list.',
+    count: (n) => `${n} item(s) loaded.`,
+    omitted: (n) => `${n} item(s) omitted to fit the panel limit.`,
+    windowsOmitted: (n) => `${n} quota window(s) omitted to fit the panel limit.`,
+    expired: 'Expired',
+    updated: 'Queried',
+    refresh: 'Refresh',
+    provider: 'Provider',
+    account: 'Account',
+    plan: 'Plan',
+    kind: 'Kind',
+    balance: 'Balance / credits',
+    used: 'Used',
+    remaining: 'Remaining',
+    reset: 'Quota resets',
+    expires: 'Expiring soon',
+    expiryUnknownAmount: 'Amount not provided',
+    unlimited: 'Unlimited',
+    noValue: 'No displayable quota field was returned',
+    badEntry: 'Magpie returned an unrecognized item',
+    noWindow: 'No quota windows',
+    gatewayError: 'Cannot reach the Magpie gateway. Check that it is running and verify MAGPIE_GATEWAY_URL.',
+    formatError: 'The Magpie response format is not supported yet.',
+  },
+}
+
+function languageOf(value) {
+  return String(value || '').toLowerCase().startsWith('en') ? 'en' : 'zh'
+}
+
+function safeText(value, limit = 160) {
+  if (value === null || value === undefined) return ''
+  const text = typeof value === 'string' ? value : String(value)
+  return text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit)
+}
+
+function numeric(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
+}
+
+function numberText(value) {
+  const n = numeric(value)
+  if (n === null) return ''
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(1)))
+}
+
+function balanceText(value) {
+  if (typeof value === 'string' || typeof value === 'number') return safeText(value, 96)
+  if (value && typeof value === 'object') {
+    // 只读常见展示字段；不把未知对象整段序列化到界面。
+    if (value.display !== undefined) return safeText(value.display, 96)
+    if (value.amount !== undefined) {
+      return [safeText(value.amount, 48), safeText(value.unit, 32)].filter(Boolean).join(' ')
+    }
+  }
+  return ''
+}
+
+function parseTimestamp(value) {
+  if (value === null || value === undefined || value === '') return null
+  const date = typeof value === 'number'
+    // Magpie 的时间通常是 ISO 文本；同时兼容秒或毫秒时间戳。
+    ? new Date(value < 1e12 ? value * 1000 : value)
+    : new Date(value)
+  return Number.isFinite(date.getTime()) ? date : null
+}
+
+function timestampText(value, locale) {
+  const date = parseTimestamp(value)
+  if (!date) return ''
+  try {
+    return new Intl.DateTimeFormat(locale === 'en' ? 'en' : 'zh-CN', {
+      year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }).format(date)
+  } catch {
+    return date.toISOString()
+  }
+}
+
+// Magpie 的百分比字段应落在 0–100；越界值不画百分比进度条。
+function percentage(value) {
+  const n = numeric(value)
+  return n !== null && n >= 0 && n <= 100 ? n : null
+}
+
+function scopeKey(scope) {
+  return scope?.sessionId ? `session:${scope.sessionId}` : 'features'
+}
+
+/** 接受 CLI／HTTP 的数组，以及 Magpie HTTP 常用的 { data: [...] } 包装格式。 */
+export function normalizeMagpieResponse(payload) {
+  if (Array.isArray(payload)) return payload
+  if (Array.isArray(payload?.data)) return payload.data
+  if (Array.isArray(payload?.quotas)) return payload.quotas
+  if (Array.isArray(payload?.items)) return payload.items
+  throw new Error('unsupported-response')
+}
+
+function summaryFor(entry, locale) {
+  const t = words[locale]
+  const balance = balanceText(entry?.balance)
+  if (balance) return balance
+  const windows = Array.isArray(entry?.windows) ? entry.windows : []
+  const first = windows.find((window) => percentage(window?.remaining) !== null)
+  if (first) return `${safeText(first.name, 48) || t.remaining} ${numberText(first.remaining)}%`
+  const usedOnly = windows.find((window) => percentage(window?.used) !== null)
+  if (usedOnly) return `${safeText(usedOnly.name, 48) || t.remaining} ${numberText(100 - percentage(usedOnly.used))}%`
+  const displayed = windows.find((window) => safeText(window?.display))
+  if (displayed) return `${safeText(displayed.name, 48)} ${safeText(displayed.display, 64)}`.trim()
+  return t.noValue
+}
+
+function windowView(window, locale) {
+  const t = words[locale]
+  const name = safeText(window?.name, 64) || t.noWindow
+  const used = percentage(window?.used)
+  const remaining = percentage(window?.remaining)
+  const percent = used !== null ? used : remaining !== null ? 100 - remaining : null
+  const children = []
+
+  if (percent !== null) {
+    const caption = []
+    if (used !== null) caption.push(`${t.used} ${numberText(used)}%`)
+    if (remaining !== null) caption.push(`${t.remaining} ${numberText(remaining)}%`)
+    if (!caption.length && safeText(window?.display)) caption.push(safeText(window.display, 80))
+    children.push({ type: 'progress', value: percent, max: 100, label: name, caption: caption.join(' · ') })
+  } else if (window?.unlimited === true) {
+    children.push({ type: 'text', text: `${name} · ${t.unlimited}` })
+  } else {
+    const display = safeText(window?.display, 96)
+    const amount = numeric(window?.amount)
+    const limit = numeric(window?.limit)
+    const unit = safeText(window?.unit, 32)
+    const rawUsed = numeric(window?.used)
+    const rawRemaining = numeric(window?.remaining)
+    const count = display || (amount !== null && limit !== null
+      ? `${numberText(amount)} / ${numberText(limit)} ${unit}`.trim()
+      : amount !== null ? `${numberText(amount)} ${unit}`.trim()
+        : rawUsed !== null || rawRemaining !== null
+          ? `${t.used}: ${numberText(rawUsed)} · ${t.remaining}: ${numberText(rawRemaining)}` : '')
+    children.push({ type: 'text', text: count ? `${name} · ${count}` : `${name} · ${t.noValue}` })
+  }
+
+  const resetAt = timestampText(window?.resetsAt, locale)
+  if (resetAt) children.push({ type: 'text', text: `${t.reset}：${resetAt}`, tone: 'muted' })
+
+  // runsOutAt 是常规重置之外将失效的额度时间；过去的时间明确标作已到期。
+  const expiryDate = parseTimestamp(window?.runsOutAt)
+  if (expiryDate) {
+    const expired = expiryDate.getTime() <= Date.now()
+    const expiring = numeric(window?.runsOut)
+    const unit = safeText(window?.unit, 32)
+    const amountText = expiring !== null
+      ? `${expired ? t.expired : t.expires} ${numberText(expiring)} ${unit}`.trim()
+      : `${expired ? t.expired : t.expires} · ${t.expiryUnknownAmount}`
+    children.push({
+      type: 'callout',
+      text: `${amountText} · ${timestampText(expiryDate.getTime(), locale)}`,
+      tone: expired ? 'bad' : 'warn',
+    })
+  }
+
+  return { type: 'stack', children }
+}
+
+function viewNodeCount(value) {
+  if (Array.isArray(value)) return value.reduce((sum, item) => sum + viewNodeCount(item), 0)
+  if (!value || typeof value !== 'object') return 0
+  return (typeof value.type === 'string' ? 1 : 0) + viewNodeCount(value.children)
+}
+
+function sectionSize(section) {
+  return 1 + viewNodeCount(section.children)
+}
+
+/** 将 Magpie 条目转换为默认收起分组，并限制视图体积以符合 App 面板预算。 */
+export function buildSections(entries, locale = 'zh') {
+  const lang = languageOf(locale)
+  const t = words[lang]
+  const sections = []
+  let components = 0
+  let bytes = 0
+  let omitted = 0
+  const input = Array.isArray(entries) ? entries : []
+  // 多于 8 项时预留最后一组，明确告知用户还有项目未显示。
+  const entryLimit = input.length > MAX_VISIBLE_ENTRIES
+    ? MAX_VISIBLE_ENTRIES - 1
+    : MAX_VISIBLE_ENTRIES
+
+  for (let index = 0; index < input.length; index++) {
+    if (sections.length >= entryLimit) {
+      omitted = input.length - index
+      break
+    }
+    const entry = input[index]
+    let section
+    if (!entry || typeof entry !== 'object') {
+      section = { label: t.badEntry, children: [{ type: 'text', text: t.badEntry }] }
+    } else {
+      const provider = safeText(entry.provider, 80)
+      const name = safeText(entry.name, 100) || provider || t.badEntry
+      const account = safeText(entry.user, 96)
+      const plan = safeText(entry.plan, 80)
+      const labelParts = [name]
+      if (account && account !== name) labelParts.push(account)
+      labelParts.push(summaryFor(entry, lang))
+
+      const children = []
+      const metadata = [
+        provider && `${t.provider}：${provider}`,
+        account && `${t.account}：${account}`,
+        plan && `${t.plan}：${plan}`,
+        entry.kind && `${t.kind}：${safeText(entry.kind, 48)}`,
+      ].filter(Boolean)
+      if (metadata.length) children.push({ type: 'text', text: metadata.join(' · '), tone: 'muted' })
+
+      const balance = balanceText(entry.balance)
+      if (balance) children.push({ type: 'metric', label: t.balance, value: balance })
+
+      const windows = Array.isArray(entry.windows) ? entry.windows : []
+      for (const window of windows.slice(0, MAX_WINDOWS_PER_ENTRY)) {
+        children.push(windowView(window, lang))
+      }
+      if (windows.length > MAX_WINDOWS_PER_ENTRY) {
+        const hidden = windows.length - MAX_WINDOWS_PER_ENTRY
+        children.push({ type: 'text', text: t.windowsOmitted(hidden), tone: 'muted' })
+      }
+      if (entry.error) children.push({ type: 'callout', text: safeText(entry.error, 180), tone: 'warn' })
+      if (!children.length) children.push({ type: 'text', text: t.noValue })
+      section = { label: safeText(labelParts.join(' · '), 190), children }
+    }
+
+    const cost = sectionSize(section)
+    const size = Buffer.byteLength(JSON.stringify(section), 'utf8')
+    if (components + cost > MAX_PANEL_COMPONENTS || bytes + size > MAX_PANEL_DATA_BYTES) {
+      omitted = input.length - index
+      break
+    }
+    sections.push(section)
+    components += cost
+    bytes += size
+  }
+
+  // 最多 8 组：若项目或视图预算导致截断，用最后一组提示剩余数量。
+  if (omitted > 0 && sections.length < MAX_VISIBLE_ENTRIES) {
+    sections.push({ label: t.omitted(omitted), children: [{ type: 'text', text: t.omitted(omitted) }] })
+  }
+  return sections
+}
+
+function panelData(locale) {
+  const t = words[locale]
+  const readTime = cache.readAt ? Date.parse(cache.readAt) : NaN
+  const stale = Number.isFinite(readTime) && Date.now() - readTime > STALE_AFTER_MS
+  let status
+  if (cache.loading) status = t.loading
+  else if (cache.failed) status = t.failed
+  else if (cache.entries === null) status = t.initial
+  else if (cache.entries.length === 0) status = t.empty
+  else if (stale) status = t.stale
+  else status = t.count(cache.entries.length)
+
+  const updatedAt = cache.readAt
+    ? `${t.updated}：${timestampText(cache.readAt, locale)}`
+    : ''
+  const sections = cache.entries && cache.entries.length
+    ? buildSections(cache.entries, locale)
+    // 检查器及首次打开时没有缓存；提供可画的说明项，而不是空数组或伪额度。
+    : [{ label: status, children: [{ type: 'text', text: status }] }]
+  return { status, updatedAt, sections }
+}
+
+async function readJsonLimited(response) {
+  const contentLength = response.headers?.get?.('content-length')
+  const advertisedLength = contentLength ? Number(contentLength) : NaN
+  if (Number.isFinite(advertisedLength) && advertisedLength > MAX_RESPONSE_BYTES) {
+    throw new Error('response-too-large')
+  }
+
+  const reader = response.body?.getReader?.()
+  if (!reader) {
+    const text = await response.text()
+    if (Buffer.byteLength(text, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('response-too-large')
+    return JSON.parse(text)
+  }
+
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_RESPONSE_BYTES) {
+        await reader.cancel()
+        throw new Error('response-too-large')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+}
+
+export async function readQuotaList() {
+  const base = String(process.env.MAGPIE_GATEWAY_URL || DEFAULT_GATEWAY).replace(/\/+$/, '')
+  let url
+  try {
+    url = new URL(`${base}${QUOTA_PATH}`)
+  } catch {
+    throw new Error('invalid-url')
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('invalid-url')
+
+  if (typeof globalThis.fetch !== 'function' || typeof AbortController !== 'function') {
+    throw new Error('fetch-unavailable')
+  }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 6000)
+  try {
+    const response = await globalThis.fetch(url, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      signal: controller.signal,
+    })
+    if (!response.ok) throw new Error(`http-${response.status}`)
+    const contentType = response.headers?.get?.('content-type') || ''
+    if (contentType && !/json/i.test(contentType)) throw new Error('unexpected-content-type')
+    return normalizeMagpieResponse(await readJsonLimited(response))
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+async function refreshCache() {
+  if (inFlight) return inFlight
+  inFlight = (async () => {
+    try {
+      const entries = await readQuotaList()
+      cache.entries = entries
+      cache.readAt = new Date().toISOString()
+      cache.failed = false
+    } catch {
+      // 错误只用本地化状态呈现，不把原始网络异常或响应正文回显到界面。
+      cache.failed = true
+    } finally {
+      cache.loading = false
+      inFlight = null
+    }
+  })()
+  return inFlight
+}
+
+export const name = 'local-magpie-quota'
+
+export function apply(ctx) {
+  ctx.inject(['dshGo'], (ctx) => {
+    // 状态条只作为面板入口；0.0.1 不冒充当前模型名称。
+    ctx.dshGo.strip('magpie-quota-strip', (scope, emit, caps) => {
+      const locale = languageOf(caps?.locale)
+      emit({ text: locale === 'en' ? 'Magpie balance' : 'Magpie余额', icon: 'wallet' })
+      return () => {}
+    })
+
+    // 面板初次打开只读内存缓存，不在空闲或打开“全部功能”时自动请求。
+    ctx.dshGo.panel('magpie-quota-panel', {
+      view: (scope, caps) => {
+        const locale = languageOf(caps?.locale)
+        const t = words[locale]
+        return {
+          v: 2,
+          type: 'stack',
+          title: locale === 'en' ? 'Magpie quota' : 'Magpie额度',
+          children: [
+            { type: 'text', text: { $: 'data.status' }, tone: 'muted' },
+            { type: 'text', text: { $: 'data.updatedAt' }, tone: 'muted' },
+            {
+              type: 'actions',
+              items: [{ label: t.refresh, action: 'refresh', icon: 'refresh' }],
+            },
+            { type: 'accordion', expanded: false, items: { $: 'data.sections' } },
+          ],
+        }
+      },
+      data: (scope, emit, caps) => {
+        const locale = languageOf(caps?.locale)
+        const key = scopeKey(scope)
+        let active = true
+        emit(panelData(locale))
+
+        // 只有用户显式点按刷新，才发起一次 Magpie GET 请求。
+        if (refreshRequested.delete(key)) {
+          cache.loading = true
+          emit(panelData(locale))
+          void refreshCache().then(() => {
+            if (active) emit(panelData(locale))
+          })
+        }
+        return () => { active = false }
+      },
+      actions: {
+        refresh: (scope) => {
+          refreshRequested.add(scopeKey(scope))
+          return { refresh: true }
+        },
+      },
+    })
+  })
+}

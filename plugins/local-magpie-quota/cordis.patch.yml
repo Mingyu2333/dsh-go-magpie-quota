@@ -1,0 +1,4 @@
+# 插件清单中的 package name 必须与 Cordis 行名称一致。
+- insert:
+    - id: local-magpie-quota
+      name: local-magpie-quota

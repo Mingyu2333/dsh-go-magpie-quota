@@ -1,0 +1,52 @@
+{
+  "name": "local-magpie-quota",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0",
+    "node": ">=18"
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "Magpie额度",
+      "en": "Magpie quota"
+    },
+    "icon": "wallet",
+    "contributes": {
+      "composer.strip": [
+        {
+          "id": "magpie-quota-strip",
+          "text": {
+            "zh": "Magpie余额",
+            "en": "Magpie balance"
+          },
+          "icon": "wallet",
+          "panel": "magpie-quota-panel"
+        }
+      ],
+      "panels": [
+        {
+          "id": "magpie-quota-panel",
+          "title": {
+            "zh": "Magpie额度",
+            "en": "Magpie quota"
+          },
+          "icon": "wallet",
+          "placement": ["session.tab", "features"],
+          "presentation": "sheet"
+        }
+      ]
+    }
+  }
+}

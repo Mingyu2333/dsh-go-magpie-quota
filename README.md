@@ -8,7 +8,7 @@
 
 一个计划中的 dsh-go 手机原生插件，用于查看 Magpie 提供的余额、积分和额度使用情况。
 
-> **当前状态：** 需求与可行性正在整理，插件尚未实现或发布。
+> **当前状态：** `demo` 分支已包含 0.0.1 Demo 源码与验证记录；尚未完成测试复跑和手机端安装核验，也不是完整需求版。
 
 ### 计划功能
 
@@ -25,12 +25,14 @@
 
 - [需求与实现说明（简体中文）](docs/requirements.zh-CN.md) · [English](docs/requirements.md)
 - [参考资料与接口核对入口](docs/references.md)
+- [0.0.1 Demo 插件源码](plugins/local-magpie-quota/README.md)
+- [0.0.1 测试与验证记录](docs/demo-0.0.1.md)
 
 参考页以官方文档和源码链接为主，附有本项目的核对要点；不复制上游手册。实现前需按 Magpie 与目标 dsh-go 版本重新核实接口。
 
 ### 当前待核实
 
-Magpie 的实际响应结构、WorkBuddy 积分到期字段、dsh-go 会话事件和模型选择读取方式，以及目标 App 版本对所需原生组件的支持情况。仓库目前没有插件代码或安装说明。
+Magpie 的实际响应结构、WorkBuddy 积分到期字段、dsh-go 会话事件和模型选择读取方式，以及目标 App 版本对所需原生组件的支持情况仍需验证；0.0.1 的已实现范围和安装步骤见 Demo 插件说明。
 
 尚未选择项目许可证。
 
@@ -42,7 +44,7 @@ Magpie 的实际响应结构、WorkBuddy 积分到期字段、dsh-go 会话事�
 
 A planned native dsh-go mobile plugin for viewing balances, credits, and quota usage supplied by Magpie.
 
-> **Status:** requirements and feasibility are being clarified. The plugin has not been implemented or released.
+> **Status:** the `demo` branch contains the 0.0.1 demo source and validation notes. Tests have not yet been rerun after the latest fix, and on-device installation has not been verified. This is not the complete planned feature set.
 
 ### Planned features
 
@@ -59,11 +61,13 @@ A planned native dsh-go mobile plugin for viewing balances, credits, and quota u
 
 - [Requirements (简体中文)](docs/requirements.zh-CN.md) · [English](docs/requirements.md)
 - [Reference links and integration checks](docs/references.md)
+- [0.0.1 demo plugin source](plugins/local-magpie-quota/README.md)
+- [0.0.1 test and validation record](docs/demo-0.0.1.md)
 
 The reference page links to upstream documentation and source and records project-specific checks; it does not copy upstream manuals. Recheck interfaces against the Magpie and dsh-go versions used during implementation.
 
 ### Open checks
 
-The actual Magpie response, WorkBuddy credit-expiry fields, dsh-go session events and model-selection access, and native component support in the target app version remain to be verified. The repository does not yet contain plugin code or installation instructions.
+The actual Magpie response, WorkBuddy credit-expiry fields, dsh-go session events and model-selection access, and native component support in the target app version remain to be verified. See the demo plugin README for the implemented scope and installation instructions.
 
 No project license has been selected.
