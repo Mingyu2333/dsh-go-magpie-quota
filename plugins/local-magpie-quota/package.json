@@ -1,9 +1,15 @@
 {
   "name": "local-magpie-quota",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
+  "description": "Read-only Magpie quota panel for dsh-go with an in-app run log.",
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md"
+  ],
   "scripts": {
     "test": "node --test"
   },
@@ -41,6 +47,16 @@
           "title": {
             "zh": "Magpie额度",
             "en": "Magpie quota"
+          },
+          "icon": "wallet",
+          "placement": ["session.tab", "features"],
+          "presentation": "sheet"
+        },
+        {
+          "id": "magpie-quota-log",
+          "title": {
+            "zh": "运行日志",
+            "en": "Run log"
           },
           "icon": "wallet",
           "placement": ["session.tab", "features"],
