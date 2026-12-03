@@ -4,11 +4,7 @@ import {
   buildLogLines,
   buildLogStatus,
   gatewayEndpoint,
-  markRefreshRequest,
   name,
-  pendingRefreshCount,
-  resetStateForTest,
-  takeRefreshRequest,
   version,
 } from '../lib/index.js'
 import {
@@ -21,11 +17,11 @@ import {
   logText,
 } from '../lib/log.js'
 
-// 日志与刷新标记都是进程内的诊断状态，测试只用虚构代码串，不接触真实网关。
+// 日志是进程内的诊断状态；所有额度内容均为虚构夹具，不接触真实网关。
 
 test('plugin identifies its demo version', () => {
   assert.equal(name, 'local-magpie-quota')
-  assert.equal(version, '0.0.2')
+  assert.equal(version, '0.0.3')
 })
 
 test('log ring drops the oldest entries at capacity', () => {
@@ -81,30 +77,10 @@ test('log panel renders newest-first accordion items with level tones', () => {
   assert.ok(lines.every((line) => line.label.length <= 190))
 
   const status = buildLogStatus('zh')
-  assert.match(status, /^v0\.0\.2/)
+  assert.match(status, /^v0\.0\.3/)
   assert.match(status, /error 1/)
   assert.match(status, /gateway=/)
   clearLog()
-})
-
-test('a pending refresh request is consumed once and expires on its own', () => {
-  resetStateForTest()
-  const now = Date.now()
-  markRefreshRequest('session:fixture', now)
-  assert.equal(pendingRefreshCount(), 1)
-  assert.equal(takeRefreshRequest('session:fixture', now + 1000), 'fresh')
-  assert.equal(takeRefreshRequest('session:fixture', now + 1000), 'none')
-
-  // 超过 TTL 的标记会被丢弃，避免 App 未重建订阅时留下幽灵刷新。
-  markRefreshRequest('features', now)
-  assert.equal(takeRefreshRequest('features', now + 10 * 60 * 1000), 'expired')
-  assert.equal(pendingRefreshCount(), 0)
-
-  // 新标记会顺带清理过期标记。
-  markRefreshRequest('stale', now)
-  markRefreshRequest('fresh', now + 5 * 60 * 1000)
-  assert.equal(pendingRefreshCount(), 1)
-  resetStateForTest()
 })
 
 test('gateway endpoint reports its source without echoing credentials', () => {
@@ -115,7 +91,7 @@ test('gateway endpoint reports its source without echoing credentials', () => {
   assert.equal(fallback.origin, 'http://127.0.0.1:3425')
   assert.equal(fallback.path, '/v1/magpie/quotas')
 
-  process.env.MAGPIE_GATEWAY_URL = 'http://user:secret@127.0.0.1:9999/gw'
+  process.env.MAGPIE_GATEWAY_URL = 'http://fixture-user:fixture-value@127.0.0.1:9999/gw'
   const custom = gatewayEndpoint()
   assert.equal(custom.source, 'env')
   assert.ok(custom.path.endsWith('/v1/magpie/quotas'))

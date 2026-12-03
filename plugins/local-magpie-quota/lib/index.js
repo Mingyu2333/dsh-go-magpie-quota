@@ -1,9 +1,7 @@
-// Magpie 余额 Demo 0.0.2：只读 Magpie 网关，不直接访问供应商。
+// Magpie 余额 Demo 0.0.3：只读 Magpie 网关，不直接访问供应商。
 //
-// 0.0.2 相比 0.0.1 只增加诊断能力与一处竞态加固，不改额度读取口径：
-// - 新增进程内环形日志（lib/log.js）与「运行日志」面板，供在真机上核对入口、刷新与错误；
-// - 刷新标记带时间戳与 TTL，避免 App 未重建数据订阅时留下幽灵刷新；
-// - 所有日志只含代码、计数、状态码与耗时，不含账户、额度与响应正文。
+// 0.0.3 修复手动刷新：面板动作直接发起一次 GET，并更新当前面板订阅；
+// 不再假定 `{ refresh: true }` 会重建 data feed。日志仍不含账户、额度或响应正文。
 
 import {
   clearLog,
@@ -18,7 +16,7 @@ import {
   warn,
 } from './log.js'
 
-const VERSION = '0.0.2'
+const VERSION = '0.0.3'
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425'
 const QUOTA_PATH = '/v1/magpie/quotas'
 const MAX_RESPONSE_BYTES = 512 * 1024
@@ -28,8 +26,6 @@ const MAX_PANEL_COMPONENTS = 100
 const MAX_VISIBLE_ENTRIES = 8
 const MAX_WINDOWS_PER_ENTRY = 6
 const STALE_AFTER_MS = 5 * 60 * 1000
-// 刷新标记的有效期：超过则作废，避免迟到的标记在空闲时触发查询。
-const REFRESH_REQUEST_TTL_MS = 120 * 1000
 // 日志面板每次最多展示的条数（新→旧）。
 const MAX_LOG_LINES = 16
 
@@ -44,8 +40,8 @@ const cache = {
 
 // 同一引擎内合并并发刷新，避免多会话同时点击时重复请求 Magpie。
 let inFlight = null
-// 待刷新标记：scopeKey → 设置时间。App 重建数据订阅时消费。
-const refreshRequests = new Map()
+// 保留当前面板的数据推送回调，使手动刷新完成后能直接更新已打开的面板。
+const panelSubscribers = new Set()
 
 const words = {
   zh: {
@@ -229,30 +225,21 @@ function errorCode(err) {
   return 'error'
 }
 
-/** 记录一次待刷新标记，并顺手清掉过期标记。返回当前待处理数量。 */
-export function markRefreshRequest(key, now = Date.now()) {
-  refreshRequests.set(key, now)
-  for (const [candidate, at] of refreshRequests) {
-    if (now - at > REFRESH_REQUEST_TTL_MS) refreshRequests.delete(candidate)
+/** 推送当前缓存状态到仍打开的额度面板。 */
+function emitPanelData() {
+  for (const subscriber of panelSubscribers) {
+    try {
+      subscriber.emit(panelData(subscriber.locale))
+    } catch {
+      // 单个已断开的面板订阅不应阻止其他订阅更新或让刷新卡在 loading。
+      warn('panel.emit.failed', 'code=emit-error')
+    }
   }
-  return refreshRequests.size
 }
 
-/** 消费待刷新标记：none 表示没有标记，expired 表示标记已过期并被丢弃。 */
-export function takeRefreshRequest(key, now = Date.now()) {
-  const at = refreshRequests.get(key)
-  if (at === undefined) return 'none'
-  refreshRequests.delete(key)
-  return now - at > REFRESH_REQUEST_TTL_MS ? 'expired' : 'fresh'
-}
-
-export function pendingRefreshCount() {
-  return refreshRequests.size
-}
-
-/** 仅测试使用：清空标记与缓存，避免用例之间互相影响。 */
+/** 仅测试使用：清空订阅引用与缓存，避免用例之间互相影响。 */
 export function resetStateForTest() {
-  refreshRequests.clear()
+  panelSubscribers.clear()
   cache.entries = null
   cache.readAt = null
   cache.loading = false
@@ -463,7 +450,7 @@ export function buildLogStatus(locale = 'zh') {
     `info ${counts.info} · warn ${counts.warn} · error ${counts.error}`,
     `gateway=${endpoint.source}`,
     `cache=${cacheState()}`,
-    `pending=${pendingRefreshCount()}`,
+    `fetch=${inFlight ? 'running' : 'idle'}`,
   ].join(' · ')
 }
 
@@ -653,39 +640,30 @@ export function apply(ctx) {
       },
       data: (scope, emit, caps) => {
         const locale = languageOf(caps?.locale)
-        const key = scopeKey(scope)
-        let active = true
+        const subscriber = { scopeKey: scopeKey(scope), locale, emit }
         const entries = cache.entries ? cache.entries.length : 0
-        info('panel.open', `scope=${scopeTag(scope)} cache=${cacheState()} entries=${entries}`)
+        info('panel.open', 'scope=' + scopeTag(scope) + ' cache=' + cacheState() + ' entries=' + entries)
+        panelSubscribers.add(subscriber)
         emit(panelData(locale))
-
-        // 只有用户显式点按刷新，才发起一次 Magpie GET 请求。
-        const flag = takeRefreshRequest(key)
-        if (flag === 'fresh') {
-          // 标记被消费：说明动作后 App 确实重建了数据订阅。
-          info('refresh.consume', 'flag=fresh source=data-subscribe')
-          cache.loading = true
-          emit(panelData(locale))
-          void refreshCache().then(() => {
-            if (active) emit(panelData(locale))
-          })
-        } else if (flag === 'expired') {
-          warn('refresh.consume', `flag=expired ttl=${REFRESH_REQUEST_TTL_MS / 1000}s dropped`)
-        } else {
-          // 没有标记：普通打开。这条与 refresh.consume/flag=fresh 对照即可判断刷新链路。
-          info('refresh.consume', 'flag=none')
-        }
         return () => {
-          active = false
-          info('panel.close', `scope=${scopeTag(scope)}`)
+          panelSubscribers.delete(subscriber)
+          info('panel.close', 'scope=' + scopeTag(scope))
         }
       },
       actions: {
-        refresh: (scope) => {
-          const key = scopeKey(scope)
-          const pending = markRefreshRequest(key)
-          info('refresh.request', `scope=${scopeTag(scope)} pending=${pending} ttl=${REFRESH_REQUEST_TTL_MS / 1000}s`)
-          return { refresh: true }
+        refresh: (scope, event) => {
+          const locale = languageOf(event?.locale)
+          // App 的 refresh effect 只会让宿主重新取视图；它不会保证重建当前 data feed。
+          // 直接启动读取并由已打开的订阅接收 loading/结果，避免点击后静默无效。
+          if (cache.loading || inFlight) {
+            info('refresh.request', 'scope=' + scopeTag(scope) + ' state=in-flight')
+            return { toast: words[locale].loading }
+          }
+          cache.loading = true
+          info('refresh.request', 'scope=' + scopeTag(scope) + ' state=started')
+          emitPanelData()
+          void refreshCache().then(() => emitPanelData())
+          return { toast: words[locale].loading }
         },
         openLog: () => {
           info('log.open', 'panel=magpie-quota-log')

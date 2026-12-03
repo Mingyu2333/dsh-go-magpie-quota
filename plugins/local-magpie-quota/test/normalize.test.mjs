@@ -1,8 +1,56 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildSections, normalizeMagpieResponse } from '../lib/index.js'
+import { apply, buildSections, normalizeMagpieResponse, resetStateForTest } from '../lib/index.js'
 
 // 这些只是单元测试夹具，不会进入插件运行时或被显示成真实额度。
+test('manual refresh starts one GET, updates the panel, and retains cache on failure', { timeout: 10_000 }, async (t) => {
+  resetStateForTest()
+  const originalGateway = process.env.MAGPIE_GATEWAY_URL
+  const originalFetch = globalThis.fetch
+  let cancel
+  t.after(() => {
+    cancel?.()
+    globalThis.fetch = originalFetch
+    if (originalGateway === undefined) delete process.env.MAGPIE_GATEWAY_URL
+    else process.env.MAGPIE_GATEWAY_URL = originalGateway
+    resetStateForTest()
+  })
+  process.env.MAGPIE_GATEWAY_URL = 'http://127.0.0.1:3425'
+  const registrations = { panels: new Map(), strips: new Map() }
+  const host = { inject(_deps, callback) { callback({ dshGo: { strip(id, definition) { registrations.strips.set(id, definition) }, panel(id, definition) { registrations.panels.set(id, definition) } } }) } }
+  apply(host)
+  const panel = registrations.panels.get('magpie-quota-panel')
+  const history = []
+  let resolveDone, resolveFailure, releaseResponse, resolveFetchStarted
+  const completed = new Promise(resolve => { resolveDone = resolve })
+  const failed = new Promise(resolve => { resolveFailure = resolve })
+  const responseGate = new Promise(resolve => { releaseResponse = resolve })
+  const fetchStarted = new Promise(resolve => { resolveFetchStarted = resolve })
+  const scope = { sessionId: 'fixture-session' }
+  cancel = panel.data(scope, value => { history.push(value); if (value.status === '已读取 1 项。') resolveDone(); if (value.status.startsWith('读取失败')) resolveFailure(value) }, { locale: 'zh-CN' })
+  let fetchedUrl, fetchCalls = 0
+  globalThis.fetch = async (url, options) => { fetchCalls++; fetchedUrl = String(url); assert.equal(options.method, 'GET'); resolveFetchStarted(); await responseGate; return { ok: true, status: 200, headers: { get: name => name === 'content-type' ? 'application/json' : null }, text: async () => JSON.stringify([{ provider: 'fixture-provider', name: 'Fixture account', balance: 'fixture credits' }]) } }
+  const first = await panel.actions.refresh(scope, { locale: 'zh-CN' })
+  const second = await panel.actions.refresh(scope, { locale: 'zh-CN' })
+  assert.equal(first.toast, '正在读取 Magpie…')
+  assert.equal(second.toast, '正在读取 Magpie…')
+  await fetchStarted
+  assert.equal(fetchCalls, 1)
+  releaseResponse()
+  await completed
+  assert.match(fetchedUrl, /\/v1\/magpie\/quotas$/)
+  assert.equal(history.some(value => value.status.includes('正在读取')), true)
+  assert.equal(history.at(-1).sections[0].label.includes('Fixture account'), true)
+  assert.equal(history.at(-1).status, '已读取 1 项。')
+  globalThis.fetch = async (_url, options) => { fetchCalls++; assert.equal(options.method, 'GET'); throw Object.assign(new Error('fixture-network-error'), { code: 'ECONNREFUSED' }) }
+  const failureToast = await panel.actions.refresh(scope, { locale: 'en-US' })
+  assert.equal(failureToast.toast, 'Reading Magpie…')
+  const failureData = await failed
+  assert.equal(fetchCalls, 2)
+  assert.match(failureData.status, /读取失败/)
+  assert.equal(failureData.sections[0].label.includes('Fixture account'), true)
+})
+
 test('accepts Magpie quota response envelopes', () => {
   const row = { provider: 'fixture-provider', name: 'Fixture' }
   assert.deepEqual(normalizeMagpieResponse({ object: 'list', data: [row] }), [row])
