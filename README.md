@@ -6,34 +6,48 @@
 
 ## 中文
 
-一个计划中的 dsh-go 手机原生插件，用于查看 Magpie 提供的余额、积分和额度使用情况。
+一个 dsh-go 手机原生插件，用于查看 Magpie 提供的余额、积分和额度使用情况。`demo` 分支上已有可安装的演示版，完整需求仍在推进中。
 
-> **当前状态：** `demo` 分支包含 0.0.1 Demo 源码；7 项离线测试通过。检查器的动态数据绑定提示与其缺少面板数据样例有关，手机端核验尚未完成；这不是完整需求版。
+> **当前状态：** `demo` 分支为 0.0.2 Demo（额度面板 + 运行日志面板）；14 项离线测试通过；Actions 的构建产物里有可直接安装的 `tgz`。检查器的动态数据绑定提示与其缺少面板数据样例有关；真机核验清单见 [0.0.2 测试指引](docs/demo-0.0.2.md)。这不是完整需求版。
 
-### 计划功能
+### 已实现（0.0.2）
 
 - 只读取 Magpie 数据，不直接调用各家供应商。
-- 自动发现 Magpie 返回的账户和供应商，并允许自由显示或隐藏项目。
-- 百分比额度按已用比例显示进度；积分、金额等按 Magpie 返回的字段和单位显示。
-- 项目默认收起，摘要显示剩余额度或积分；可展开查看详细窗口。
-- 从对话详情页插件页签、“全部功能”和聊天状态条进入；入口共用缓存。
-- 状态条默认显示模型名，详情中显示完整模型标识和当前轮 token（以 dsh-go 实际提供的数据为准）。
-- 有聊天活动时最多每 5 分钟查询一次；空闲时不自动查询；插件页提供手动刷新。
-- 仅在 Magpie 明确返回时展示积分到期信息，不从额度重置时间推测积分过期。
+- 对话详情插件页签、「全部功能」、状态条三个入口，共用同一份进程内缓存。
+- 手动刷新读取 Magpie；打开面板本身不发请求，空闲时不轮询。
+- 百分比额度按已用比例显示进度并给出剩余百分比；积分、金额按 Magpie 返回的字段和单位显示。
+- 项目默认收起，摘要显示剩余额度或积分；展开可看额度窗口、重置时间与到期提示。
+- 查询失败保留旧缓存并显示错误状态（含短错误码），不把错误当成 0。
+- **运行日志面板**：进程内环形日志，可一键复制带出；只含代码、计数、状态码与耗时。
+
+### 计划中（尚未实现）
+
+- 有聊天活动时最多每 5 分钟查询一次，空闲不查询。
+- 逐项显示／隐藏偏好。
+- 状态条显示当前模型名，详情显示完整模型标识与本轮 token。
+- 跨引擎重启的持久缓存、远程网关鉴权。
 
 ### 文档
 
 - [需求与实现说明（简体中文）](docs/requirements.zh-CN.md) · [English](docs/requirements.md)
+- [0.0.2 测试指引与验证记录](docs/demo-0.0.2.md) · [0.0.1 记录](docs/demo-0.0.1.md)
+- [插件源码说明（安装与版本）](plugins/local-magpie-quota/README.md)
 - [参考资料与接口核对入口](docs/references.md)
-- [0.0.1 Demo 插件源码](plugins/local-magpie-quota/README.md)
-- [0.0.1 测试与验证记录](docs/demo-0.0.1.md)
 - [AI／Agent 开发指南](AGENTS.md)
 
-参考页以官方文档和源码链接为主，附有本项目的核对要点；不复制上游手册。实现前需按 Magpie 与目标 dsh-go 版本重新核实接口。
+### 安装（手机）
+
+打开 [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml) 最近一次运行的 **Artifacts**，下载 `local-magpie-quota-package.zip`，解出 `local-magpie-quota-0.0.2.tgz` 放进手机「下载」目录，然后在 App 的「终端」里：
+
+```sh
+dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
+```
+
+装完在 App「引擎」页重启引擎。详细步骤与测试清单见 [0.0.2 测试指引](docs/demo-0.0.2.md)。
 
 ### 当前待核实
 
-Magpie 的实际响应结构、WorkBuddy 积分到期字段、dsh-go 会话事件和模型选择读取方式，以及目标 App 版本对所需原生组件的支持情况仍需验证；0.0.1 的已实现范围和安装步骤见 Demo 插件说明。
+Magpie 的实际响应结构、WorkBuddy 积分到期字段、dsh-go 会话事件和模型选择读取方式，以及目标 App 版本对所需原生组件的支持情况仍需验证；手机端视觉与刷新链路的核验结论会回填到 Demo 报告。
 
 尚未选择项目许可证。
 
@@ -43,33 +57,47 @@ Magpie 的实际响应结构、WorkBuddy 积分到期字段、dsh-go 会话事�
 
 ## English
 
-A planned native dsh-go mobile plugin for viewing balances, credits, and quota usage supplied by Magpie.
+A native dsh-go mobile plugin for viewing balances, credits, and quota usage supplied by Magpie. The `demo` branch carries an installable demo; the full feature set is still in progress.
 
-> **Status:** the `demo` branch contains the 0.0.1 demo source; all 7 offline tests pass. The checker’s dynamic-binding warning reflects its missing panel-data sample, and on-device visual verification is still pending. This is not the complete planned feature set.
+> **Status:** the `demo` branch holds Demo 0.0.2 (quota panel + run-log panel); 14 offline tests pass; the CI artifact ships an installable `tgz`. The checker’s dynamic-binding warning reflects its missing panel-data sample; the on-device checklist lives in [the 0.0.2 guide](docs/demo-0.0.2.md). This is not the complete planned feature set.
 
-### Planned features
+### Implemented (0.0.2)
 
-- Read Magpie data only; do not call providers directly.
-- Discover accounts and providers returned by Magpie, with controls to show or hide entries.
-- Show percentage quotas as used-progress; display credits and money using the values and units returned by Magpie.
-- Keep entries collapsed by default, showing remaining quota or credits; allow expansion for details.
-- Provide entry points in the conversation plugin tab, the app's feature list, and the chat status strip, sharing a cache.
-- Show the model name in the status strip and the full model identifier plus current-turn tokens in details, subject to verified dsh-go APIs.
-- Query at most once every five minutes when chat activity occurs; do not poll while idle; provide manual refresh in the plugin view.
-- Show credit expiry only when Magpie explicitly returns it; never infer expiry from a quota reset time.
+- Reads Magpie data only; never calls providers directly.
+- Three entry points (conversation plugin tab, feature list, chat status strip) sharing one in-process cache.
+- Manual refresh reads Magpie; opening a panel issues no request and nothing polls while idle.
+- Percentage quotas render used-progress plus remaining percentage; credits and money use Magpie’s own values and units.
+- Entries are collapsed by default with a remaining-quota summary; expansion shows windows, reset time, and expiry notices.
+- Failed reads keep the previous cache and show an error state with a short error code, never a zero balance.
+- **Run-log panel:** in-process ring buffer, copyable in one tap, limited to codes, counts, status codes, and durations.
+
+### Planned, not implemented
+
+- Query at most once every five minutes on chat activity; no polling while idle.
+- Per-entry show/hide preferences.
+- Model name in the status strip, full model identifier and current-turn tokens in details.
+- Cross-restart persistent cache and authenticated remote gateways.
 
 ### Documents
 
 - [Requirements (简体中文)](docs/requirements.zh-CN.md) · [English](docs/requirements.md)
+- [0.0.2 test guide and validation record](docs/demo-0.0.2.md) · [0.0.1 record](docs/demo-0.0.1.md)
+- [Plugin README (install and versions)](plugins/local-magpie-quota/README.md)
 - [Reference links and integration checks](docs/references.md)
-- [0.0.1 demo plugin source](plugins/local-magpie-quota/README.md)
-- [0.0.1 test and validation record](docs/demo-0.0.1.md)
 - [Development guide for AI agents (中文)](AGENTS.md)
 
-The reference page links to upstream documentation and source and records project-specific checks; it does not copy upstream manuals. Recheck interfaces against the Magpie and dsh-go versions used during implementation.
+### Install (phone)
+
+Open the latest run of [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml), download `local-magpie-quota-package.zip` from **Artifacts**, extract `local-magpie-quota-0.0.2.tgz` into the phone’s Downloads folder, then in the app’s terminal:
+
+```sh
+dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
+```
+
+Restart the engine from the app’s Engine page afterwards. See [the 0.0.2 guide](docs/demo-0.0.2.md) for the full checklist.
 
 ### Open checks
 
-The actual Magpie response, WorkBuddy credit-expiry fields, dsh-go session events and model-selection access, and native component support in the target app version remain to be verified. See the demo plugin README for the implemented scope and installation instructions.
+The actual Magpie response, WorkBuddy credit-expiry fields, dsh-go session events and model-selection access, and native component support in the target app version remain to be verified; on-device results will be written back into the demo report.
 
 No project license has been selected.
