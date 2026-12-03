@@ -27,6 +27,7 @@
 - [参考资料与接口核对入口](docs/references.md)
 - [0.0.1 Demo 插件源码](plugins/local-magpie-quota/README.md)
 - [0.0.1 测试与验证记录](docs/demo-0.0.1.md)
+- [AI／Agent 开发指南](AGENTS.md)
 
 参考页以官方文档和源码链接为主，附有本项目的核对要点；不复制上游手册。实现前需按 Magpie 与目标 dsh-go 版本重新核实接口。
 
@@ -63,6 +64,7 @@ A planned native dsh-go mobile plugin for viewing balances, credits, and quota u
 - [Reference links and integration checks](docs/references.md)
 - [0.0.1 demo plugin source](plugins/local-magpie-quota/README.md)
 - [0.0.1 test and validation record](docs/demo-0.0.1.md)
+- [Development guide for AI agents (中文)](AGENTS.md)
 
 The reference page links to upstream documentation and source and records project-specific checks; it does not copy upstream manuals. Recheck interfaces against the Magpie and dsh-go versions used during implementation.
 
