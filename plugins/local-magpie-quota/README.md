@@ -1,53 +1,66 @@
-# Magpie Quota · Demo 0.0.1
+# Magpie Quota · Demo 0.0.2
 
-这是 dsh-go 手机原生插件的首个演示版，用于检查 Magpie 网关读取与原生面板展示。
+这是 dsh-go 手机原生插件的第二个演示版：在 0.0.1 的只读额度面板之上，加了**运行日志**和一处刷新竞态加固，方便在真机上定位问题。
 
-## 当前包含
+## 这一版新增
 
-- 输入框上方的 `Magpie余额` 状态条，点击打开插件面板。
-- 对话详情插件页签和“全部功能”两个入口。
-- 首次打开只显示缓存状态，不自动查询；用户点击“手动刷新”后才请求 Magpie。
-- 按 Magpie 返回项目动态生成默认收起的分组；遵守 App 最多 8 组的 accordion 限制，更多项目会显示省略数量。
-- 百分比额度显示已用进度及剩余比例；积分／余额使用返回的原值和单位。
-- 支持 Magpie 返回的 `runsOut` / `runsOutAt` 到期提示；不把 `resetsAt` 当作到期时间。
-- 失败时保留已有缓存并标注错误，不把错误显示成零余额；缓存超过 5 分钟后标为旧数据，但不会自动发起新查询。
-- 对网关响应和面板内容设置大小上限；代码中的关键流程有中文备注，没有内置账户数据或凭据。
+- **运行日志面板**（`magpie-quota-log`）：进程内环形缓冲（120 条），记录插件加载、面板打开／关闭、刷新请求与消费、网关读取的状态码／字节数／耗时、错误短代码、日志面板自身操作。只含代码与计数，**不含账户、余额、响应正文或会话标识**。
+- **「复制日志」按钮**：把最近日志（≤7000 字）写进剪贴板，可直接贴出来做汇报；另有「清空」「刷新」。
+- **刷新标记带 TTL**：待刷新标记从「一次性 Set」改成「scopeKey → 时间」，120 秒后自动作废。这样即使 App 没有在动作后重建数据订阅，也不会留下一条幽灵标记，在之后任意一次打开面板时凭空触发查询。
+- **失败状态带短错误码**：例如 `[ECONNREFUSED]`、`[http-500]`，帮助区分「网关没起」和「网关返回错误」。
+- **GitHub Actions 打包**：`.github/workflows/demo-build.yml` 跑离线测试、用 dsh-go 自带检查器核对原生界面，并把 `tgz` / `zip` 附到固定 tag 的 Release（`demo-build`）上。
 
-## 暂未包含
+## 面板与入口
 
-0.0.1 是界面与真实 Magpie 读取的 Demo，不是完整需求版：
+| 入口 | 说明 |
+|---|---|
+| 输入框上方状态条 | 显示「Magpie余额」，点按打开额度面板 |
+| 对话详情插件页签 | `magpie-quota-panel`（额度）、`magpie-quota-log`（运行日志） |
+| 全部功能 | 同上两个面板 |
+| 额度面板内的「运行日志」按钮 | 直接跳到日志面板 |
 
-- 还没有按聊天活动自动查询及 5 分钟节流；本版只在用户手动刷新时发起请求，以避免空闲时查询。
-- 还没有隐藏／恢复项目的设置。
-- 状态条尚未接入当前模型选择；本版明确显示 Magpie 入口，不伪装成模型名。
-- 当前轮 token 用量、模型与额度关联尚未接入。
-- 缓存只在引擎进程内，不跨引擎重启保存。
-
-## 数据源
-
-默认只读 `http://127.0.0.1:3425/v1/magpie/quotas`。如 Magpie 网关使用其他本机端口，可在引擎环境中设置 `MAGPIE_GATEWAY_URL` 为网关根地址（不带 `/v1/magpie/quotas`）。本版不配置远程网关凭据；非本机网关的访问方式需另行核实。
-
-插件只处理 Magpie 的返回数据，不直接请求任何供应商。额度数据按手动刷新获取，不写入仓库或日志。
-
-## 安装到 dsh-go 手机引擎
-
-先将本目录复制到 `$DSH_HOME/dsh-go/plugins/local-magpie-quota/`，再执行：
+## 安装（手机本机引擎）
 
 ```sh
-dsh plugin --profile web add "${DSH_HOME:-$HOME/.dsh}/dsh-go/plugins/local-magpie-quota"
+# 1. 从 Release 下载 tgz 到手机的「下载」目录后，在 App「终端」里执行：
+dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
+# 2. 改动的是 lib/ 代码，装完要在 App「引擎」页重启引擎才会加载
 ```
 
-安装目录需保留；首次添加后如 App 未显示入口，在“引擎”页重启引擎再检查。
+`zip` 是备用形态（解压后按目录安装）：
+
+```sh
+cd /sdcard/Download && unzip local-magpie-quota-0.0.2.zip
+dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2
+```
+
+## 数据源与日志开关
+
+- 默认只读 `http://127.0.0.1:3425/v1/magpie/quotas`；`MAGPIE_GATEWAY_URL` 是不带 `/v1/magpie/quotas` 的网关根地址。
+- 运行日志默认只在进程内保留；想在**引擎日志**里同时看到同样的行，设置 `MAGPIE_QUOTA_LOG=1`（也接受 `console` / `debug` / `on`）后重启引擎。
 
 ## 校验
 
 ```sh
-npm test
-node "${DSH_HOME:-$HOME/.dsh}/skills/dsh-go-plugin/kit/bin/check.mjs" . --load --lang zh
+npm test        # 本地离线测试（Node 22.19+ 更稳妥；本仓库在 Node 24 上验证）
 ```
 
-检查器的 `--load` 只调用面板 view，不提供 panel data feed，因此会把 `accordion.items` 的动态绑定当作无样例数据；这是检查器的覆盖限制，不能据此判定 App 不支持动态项目。视图遵守 App 最多 8 组的限制，超过时保留 7 项并显示省略数量。插件自带的检查器需要 Node 22.19+；插件运行时本身声明 Node 18+。
+原生界面用 dsh-go 自带检查器核对（CI 里会跑，本地需要 dsh-go 源码里的 `sdk/plugin-kit`）：
+
+```sh
+node <dsh-go>/sdk/plugin-kit/bin/check.mjs . --load --lang zh
+```
+
+检查器仍会把绑定到 `data.sections` / `data.lines` 的动态 accordion 报成「没有一项能画」，因为 `--load` 调用面板 view 时不订阅 panel data feed；这是检查器的覆盖限制，不能据此判定 App 不支持动态项目。CI 里该步骤因此标为 `continue-on-error`，结果写进 job summary，不改写成「检查器全绿」。
+
+## 暂未包含（与 0.0.1 相同）
+
+- 聊天活动触发刷新与 5 分钟节流（现在只有手动刷新）。
+- 项目显示／隐藏偏好。
+- 状态条接入当前模型名、本轮 token 统计、模型与额度关联。
+- 跨引擎重启的持久缓存、远程网关鉴权。
 
 ## 版本
 
-- `0.0.1`：首个面板 Demo，供本机检查入口、额度列表、进度显示、到期提示与手动刷新。
+- `0.0.1`：首个面板 Demo——入口、额度列表、进度显示、到期提示、手动刷新。
+- `0.0.2`：新增运行日志面板与复制；刷新标记加 TTL；失败状态带短错误码；CI 打包与 Release。
