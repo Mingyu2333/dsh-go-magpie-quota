@@ -1,5 +1,7 @@
 # Requirements and Implementation Notes
 
+[简体中文](requirements.zh-CN.md) · **English**
+
 ## Status and scope
 
 This document records the agreed first-version requirements for a native dsh-go plugin. It is a plan, not a claim that the plugin or any integration has been implemented.
