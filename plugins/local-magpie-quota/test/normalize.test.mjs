@@ -35,7 +35,7 @@ test('turns usage windows into collapsed details with progress and expiry', () =
 test('keeps out-of-range counters as raw values, not percentage progress', () => {
   const sections = buildSections([{
     provider: 'fixture-provider',
-    name: 'Fixture token window',
+    name: 'Fixture account',
     windows: [{ name: 'Fixture token window', used: 150, remaining: -50, display: '150 / 100 tokens', unit: 'tokens' }],
   }])
   const windowStack = sections[0].children.find((child) => child.type === 'stack')

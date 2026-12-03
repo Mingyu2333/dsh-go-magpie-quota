@@ -8,7 +8,7 @@
 
 一个计划中的 dsh-go 手机原生插件，用于查看 Magpie 提供的余额、积分和额度使用情况。
 
-> **当前状态：** `demo` 分支已包含 0.0.1 Demo 源码与验证记录；尚未完成测试复跑和手机端安装核验，也不是完整需求版。
+> **当前状态：** `demo` 分支包含 0.0.1 Demo 源码；7 项离线测试通过。检查器的动态数据绑定提示与其缺少面板数据样例有关，手机端核验尚未完成；这不是完整需求版。
 
 ### 计划功能
 
@@ -44,7 +44,7 @@ Magpie 的实际响应结构、WorkBuddy 积分到期字段、dsh-go 会话事�
 
 A planned native dsh-go mobile plugin for viewing balances, credits, and quota usage supplied by Magpie.
 
-> **Status:** the `demo` branch contains the 0.0.1 demo source and validation notes. Tests have not yet been rerun after the latest fix, and on-device installation has not been verified. This is not the complete planned feature set.
+> **Status:** the `demo` branch contains the 0.0.1 demo source; all 7 offline tests pass. The checker’s dynamic-binding warning reflects its missing panel-data sample, and on-device visual verification is still pending. This is not the complete planned feature set.
 
 ### Planned features
 

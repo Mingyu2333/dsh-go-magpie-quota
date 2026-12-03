@@ -26,9 +26,9 @@
 ## 测试状态
 
 - 本报告上传前的首次复测：Node v24.22.1 下 `npm test` 未通过，模块解析时报错 `SyntaxError: Unexpected identifier 'expired'`；原因是本次新增中英文省略提示时漏写对象字段分隔逗号，现已修复源码。同期 `check.mjs --load` 因相同语法错误退出 2。
-- 上传时新增的 2 项 accordion 8 项边界测试尚未重跑；按用户要求先上传源码与报告，再进行完整测试。此前的 5 项通过记录来自前一轮旧源码，不代表本次修改后的结果。
+- 上传后复跑：Node v24.22.1 下 `npm test` 共 7 项通过、0 项失败，包含新增的 accordion 8／9 项边界测试。
 - 使用真实 Magpie GET 的返回值生成动态 accordion 分组，并传入 dsh-go 组件 schema 检查器：视图结构有效，0 个结构错误；只记录检查状态，不输出账户或额度值。
-- 检查器限制（源码核对）：kit 的 `check.mjs --load` 调用面板 view 时不订阅 panel data feed，因此不能为 `data.sections` 提供动态样例；这属于检查覆盖限制。当前修改版首次检查先因上文语法错误退出，修复后的检查结果尚待复跑；此前旧源码的动态数据 schema 校验记录不能替代此次复测。
+- 上传后复跑 `check.mjs --load`：宿主半侧已加载，插件入口清单通过；四种 placement／locale 的视图均报 `accordion.items`“没有一项能画”，命令退出码 1。kit 在检查 view 时不订阅 panel data feed，无法为 `data.sections` 提供动态样例；这是检查覆盖限制，不能单独判定 App 无法显示。视图 schema 允许该数据绑定，7 项单测通过，但目标 App 内仍待视觉核验。检查器还给出强调色对比度提示。
 - 尚未完成 dsh-go 手机 App 内的视觉核验。
 
 ## 暂不属于 0.0.1
