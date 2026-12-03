@@ -9,13 +9,13 @@
 | 诊断 | 无 | 运行日志面板（环形 120 条）+ 一键复制 |
 | 刷新标记 | `Set`，一次性，无过期 | `Map`，带 120 秒 TTL，过期记录 `flag=expired` |
 | 失败显示 | 本地化文案 | 文案 + 短错误码（如 `[ECONNREFUSED]`、`[http-500]`） |
-| 打包 | 手工 | GitHub Actions：测试 + 检查器 + `tgz`/`zip` 附到 Release |
+| 打包 | 手工 | GitHub Actions：测试 + 检查器 + `tgz`/`zip` 作为构建产物 |
 
 额度读取口径、百分比规则、8 组上限、缓存与错误语义**没有变化**，仍是 0.0.1 的约定。
 
 ## 二、安装
 
-1. 打开 [Releases · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/releases/tag/demo-build)，下载 `local-magpie-quota-0.0.2.tgz`（备用：`.zip`）。
+1. 打开 [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml)，进最近一次成功运行，在页面底部 **Artifacts** 下载 `local-magpie-quota-package.zip`，解开后取 `local-magpie-quota-0.0.2.tgz`（备用：`local-magpie-quota-0.0.2.zip`；同目录还有 `check.txt` 是检查器原始输出）。
 2. App「设置」里打开「访问手机文件」，这样本机环境里能看到 `/sdcard/Download/`。
 3. 在 App 的「终端」里：
 
@@ -53,7 +53,7 @@
 
 ## 五、已知限制（不要当成新问题）
 
-- 检查器会把 `data.sections` / `data.lines` 的动态绑定报成「没有一项能画」，因为 `--load` 不订阅面板数据；CI 里该步骤是 `continue-on-error`，结果写在 job summary。
+- 检查器会把 `data.sections` / `data.lines` 的动态绑定报成「没有一项能画」，因为 `--load` 不订阅面板数据；CI 里该步骤是 `continue-on-error`，结果写在 job summary 与产物里的 `check.txt`。
 - 聊天活动触发刷新 + 5 分钟节流、显示／隐藏偏好、状态条模型名、本轮 token、跨重启缓存都还没做。
 - 缓存仍在引擎进程内，重启引擎后回到「尚未读取」。
 
@@ -71,4 +71,4 @@
 1. `npm test`（Node 24）
 2. 稀疏 checkout `ccch1mneyyy/dsh-go` 的 `sdk/plugin-kit`，跑 `check.mjs --load --lang zh`
 3. `npm pack` 生成 `local-magpie-quota-0.0.2.tgz`，另出解压即用的目录 zip
-4. 上传为构建产物，并 `--clobber` 覆盖发布到 `demo-build` 这个固定 tag 的 Release
+4. 连同 `check.txt` 一起上传为这一轮运行的构建产物（Artifacts），不发布 Release

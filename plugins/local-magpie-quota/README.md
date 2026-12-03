@@ -8,7 +8,7 @@
 - **「复制日志」按钮**：把最近日志（≤7000 字）写进剪贴板，可直接贴出来做汇报；另有「清空」「刷新」。
 - **刷新标记带 TTL**：待刷新标记从「一次性 Set」改成「scopeKey → 时间」，120 秒后自动作废。这样即使 App 没有在动作后重建数据订阅，也不会留下一条幽灵标记，在之后任意一次打开面板时凭空触发查询。
 - **失败状态带短错误码**：例如 `[ECONNREFUSED]`、`[http-500]`，帮助区分「网关没起」和「网关返回错误」。
-- **GitHub Actions 打包**：`.github/workflows/demo-build.yml` 跑离线测试、用 dsh-go 自带检查器核对原生界面，并把 `tgz` / `zip` 附到固定 tag 的 Release（`demo-build`）上。
+- **GitHub Actions 打包**：`.github/workflows/demo-build.yml` 跑离线测试、用 dsh-go 自带检查器核对原生界面，并把 `tgz` / `zip` 作为这一轮运行的构建产物（Artifacts）附上。
 
 ## 面板与入口
 
@@ -21,8 +21,10 @@
 
 ## 安装（手机本机引擎）
 
+从 [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml) 最近一次运行的 Artifacts 里下载 `local-magpie-quota-package.zip`，解出 `local-magpie-quota-0.0.2.tgz` 放到手机「下载」目录后：
+
 ```sh
-# 1. 从 Release 下载 tgz 到手机的「下载」目录后，在 App「终端」里执行：
+# 1. 在 App「终端」里执行：
 dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
 # 2. 改动的是 lib/ 代码，装完要在 App「引擎」页重启引擎才会加载
 ```
@@ -51,7 +53,7 @@ npm test        # 本地离线测试（Node 22.19+ 更稳妥；本仓库在 Node
 node <dsh-go>/sdk/plugin-kit/bin/check.mjs . --load --lang zh
 ```
 
-检查器仍会把绑定到 `data.sections` / `data.lines` 的动态 accordion 报成「没有一项能画」，因为 `--load` 调用面板 view 时不订阅 panel data feed；这是检查器的覆盖限制，不能据此判定 App 不支持动态项目。CI 里该步骤因此标为 `continue-on-error`，结果写进 job summary，不改写成「检查器全绿」。
+检查器仍会把绑定到 `data.sections` / `data.lines` 的动态 accordion 报成「没有一项能画」，因为 `--load` 调用面板 view 时不订阅 panel data feed；这是检查器的覆盖限制，不能据此判定 App 不支持动态项目。CI 里该步骤因此标为 `continue-on-error`，结果写进 job summary 与产物里的 `check.txt`，不改写成「检查器全绿」。
 
 ## 暂未包含（与 0.0.1 相同）
 
@@ -63,4 +65,4 @@ node <dsh-go>/sdk/plugin-kit/bin/check.mjs . --load --lang zh
 ## 版本
 
 - `0.0.1`：首个面板 Demo——入口、额度列表、进度显示、到期提示、手动刷新。
-- `0.0.2`：新增运行日志面板与复制；刷新标记加 TTL；失败状态带短错误码；CI 打包与 Release。
+- `0.0.2`：新增运行日志面板与复制；刷新标记加 TTL；失败状态带短错误码；CI 打包。
