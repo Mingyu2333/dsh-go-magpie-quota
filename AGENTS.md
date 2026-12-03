@@ -6,7 +6,7 @@
 
 这是 dsh-go 手机 App 的原生插件项目，不是 Cordis / Harness Web 插件。插件只读取 Magpie 提供的额度快照，不直接调用供应商、不保存供应商凭据，也不负责修改账户或额度。
 
-当前演示包为 `local-magpie-quota`，版本 `0.0.2`。源码位置：`plugins/local-magpie-quota/`；需求以 `docs/requirements.zh-CN.md` 为主，英文版在 `docs/requirements.md`；参考入口在 `docs/references.md`；最近测试结果与手机测试清单见 `docs/demo-0.0.2.md`（0.0.1 的记录保留在 `docs/demo-0.0.1.md`）。
+当前演示包为 `local-magpie-quota`，版本 `0.0.3`。源码位置：`plugins/local-magpie-quota/`；需求以 `docs/requirements.zh-CN.md` 为主，英文版在 `docs/requirements.md`；参考入口在 `docs/references.md`；最近测试结果与手机测试清单见 `docs/demo-0.0.3.md`（0.0.1、0.0.2 的记录保留在各自报告中）。
 
 已实现的 Demo 范围：状态条入口；对话详情插件页签及“全部功能”面板；手动刷新 Magpie；进程内缓存；默认收起的动态额度组；百分比窗口显示已用进度与剩余百分比；余额／积分按返回值显示；如返回 `runsOut` / `runsOutAt` 则显示到期提示；失败时保留缓存并展示错误状态（带短错误码）；**运行日志面板**（进程内环形缓冲，可复制）。App 的 accordion 最多 8 组；超过时显示前 7 项和一项省略提示。
 
@@ -25,11 +25,11 @@
 
 - `plugins/local-magpie-quota/package.json`：npm 包与 `dshGo` 原生入口清单（两个面板：`magpie-quota-panel`、`magpie-quota-log`）。保持 `name`、patch 中的插件名和源码导出名一致。
 - `plugins/local-magpie-quota/cordis.patch.yml`：插件包所需的 Cordis 行补丁。此文件属于原生插件包内部依赖；不要因此把它当成 Cordis Web 插件，也不要改用 `plugin_manager` 安装。
-- `plugins/local-magpie-quota/lib/index.js`：运行时、Magpie HTTP 读取、字段整理、视图数据、刷新标记与两个面板的处理。
+- `plugins/local-magpie-quota/lib/index.js`：运行时、Magpie HTTP 读取、字段整理、视图数据、活动面板订阅更新与两个面板的处理。
 - `plugins/local-magpie-quota/lib/log.js`：进程内环形日志（`MAGPIE_QUOTA_LOG=1` 时镜像到 console）。只记录代码、计数、状态码与耗时。
 - `plugins/local-magpie-quota/test/*.test.mjs`：离线测试；使用虚构夹具，不使用真实账户或额度数据。
 - `.github/workflows/demo-build.yml`：`demo` 分支的流水线——离线测试、dsh-go `sdk/plugin-kit` 检查器、`npm pack` 与 zip，作为这一轮运行的构建产物（Artifacts）上传，不发布 Release。
-- `docs/requirements*.md`：整体需求边界；`docs/references.md`：上游核验入口；`docs/demo-0.0.2.md`：当前验证记录与手机测试清单。
+- `docs/requirements*.md`：整体需求边界；`docs/references.md`：上游核验入口；`docs/demo-0.0.3.md`：当前验证记录与手机测试清单。
 
 dsh-go 原生插件安装在引擎主机的 `$DSH_HOME/dsh-go/plugins/`，本机 profile 使用 `web`；典型命令为 `dsh plugin --profile web add <插件目录 | tgz>`。这是有副作用的本机安装，不应在用户只要求提交代码时擅自执行。代码更新之后需在 App「引擎」页重启引擎才会加载新 `lib/` 逻辑；安装链接指向目录，不能删除源码目录。
 
@@ -47,9 +47,9 @@ dsh-go 原生插件安装在引擎主机的 `$DSH_HOME/dsh-go/plugins/`，本机
 
 ## 5. 刷新与事件的已知限制
 
-当前设计是打开面板时只推缓存，不自动请求；用户按“手动刷新”后，动作返回 `{ refresh: true }`，并期待 App 重新启动面板数据订阅，再由 data feed 消费待刷新标记、读取 Magpie、推送结果。并发 GET 由进程内 `inFlight` 合并。
+当前设计是打开面板时只推缓存，不自动请求；用户按“手动刷新”后，面板动作直接发起一次只读 Magpie GET，并通过活动 data feed 推送读取中与最终缓存状态。进程内 `inFlight` 合并并发请求；失败时保留旧缓存。不要依赖 `{ refresh: true }` 会重建数据订阅，也不要在空闲时自动轮询。
 
-刷新标记是 `scopeKey → 时间` 的 Map，带 120 秒 TTL：消费时区分 `fresh` / `expired` / `none` 并写进日志。这样即使目标 App 不重建订阅，也不会留下幽灵标记在之后随意触发查询。检查器的测试宿主不模拟 App 端刷新后是否重建订阅，所以该端到端行为仍需真机验证；`docs/demo-0.0.2.md` 的清单第 4 步就是用日志判定这件事，不要只因 handler 注册成功就宣称刷新已实测。
+0.0.2 的刷新标记方案在目标 App 上未触发订阅重建，日志只见 `refresh.request`，没有 `refresh.consume` / `fetch.start`；0.0.3 已改为动作直接查询，并增加离线回归测试。用户已反馈在目标设备上 0.0.3 完全可用；记录见 `docs/demo-0.0.3.md`。
 
 状态栏／面板入口可共享同一进程内缓存；该缓存不跨引擎重启保存。用户原始需求希望后续实现“有聊天活动才触发，至少间隔 5 分钟才重新查询，空闲不轮询”，并在面板提供手动刷新。设计这项功能前，先查可用的可靠会话／消息活动事件和订阅清理方式；不得通过空闲定时轮询来判断是否聊天。
 
@@ -62,13 +62,13 @@ npm test
 node "<dsh-go>/sdk/plugin-kit/bin/check.mjs" . --load --lang zh
 ```
 
-当前记录：Node v24.22.0 下 14 项离线测试全部通过（`test/normalize.test.mjs` 7 项 + `test/log.test.mjs` 7 项）。CI（`.github/workflows/demo-build.yml`）会在 Node 24 上重跑 `npm test`，并稀疏检出 `ccch1mneyyy/dsh-go` 的 `sdk/plugin-kit` 运行检查器。
+当前记录：Node v24.22.1 下 14 项离线测试全部通过（`test/normalize.test.mjs` 8 项 + `test/log.test.mjs` 6 项），包括动作直接读取、并发合并、失败保留缓存。CI（`.github/workflows/demo-build.yml`）会在 Node 24 上重跑 `npm test`，并稀疏检出 `ccch1mneyyy/dsh-go` 的 `sdk/plugin-kit` 运行检查器。
 
-检查器会把绑定到 `data.sections` / `data.lines` 的动态 accordion 报为“没有一项能画”，因为其 `--load` 调用面板 view 时不订阅 panel data feed，未提供数据样例；入口和宿主半侧可通过该检查。此提示是已知检查器覆盖限制，不可隐瞒，也不可改写成“检查器全绿”；CI 中该步骤为 `continue-on-error`，结论写在 job summary 与产物里的 `check.txt`。最终仍需在目标 dsh-go App 上核验显示与刷新。
+检查器会把绑定到 `data.sections` / `data.lines` 的动态 accordion 报为“没有一项能画”，因为其 `--load` 调用面板 view 时不订阅 panel data feed，未提供数据样例；入口和宿主半侧可通过该检查。此提示是已知检查器覆盖限制，不可隐瞒，也不可改写成“检查器全绿”；CI 中该步骤为 `continue-on-error`，结论写在 job summary 与产物里的 `check.txt`。0.0.3 的目标设备显示与刷新已由用户实测确认可用，详见 `docs/demo-0.0.3.md`。
 
-开发机若不能运行 dsh-go（当前就是这种情况），可用以下替代路径：本地直接 `node test/<file>.test.mjs`（沙箱禁止 `node --test` 的 spawn 时也能跑），另外把检查器交给 CI。
+开发环境若不能运行 dsh-go，可用以下替代路径：本地直接 `node test/<file>.test.mjs`（沙箱禁止 `node --test` 的 spawn 时也能跑），另外把检查器交给 CI。
 
-新增或改变行为时，优先补离线测试：响应包装、缺字段、百分比边界、到期、错误／缓存、8 项边界、多个窗口、数据预算、日志容量与刷新标记 TTL 等。测试不应连接真实 Magpie。对网络与 App 生命周期的集成验证单独标明环境和结果。
+新增或改变行为时，优先补离线测试：响应包装、缺字段、百分比边界、到期、错误／缓存、8 项边界、多个窗口、数据预算、日志容量，以及刷新动作、并发请求合并与失败保留缓存。测试不应连接真实 Magpie。对网络与 App 生命周期的集成验证单独标明环境和结果。
 
 ## 7. 隐私与安全
 
