@@ -1,5 +1,24 @@
-// Magpie 余额 Demo 0.0.1：只读 Magpie 网关，不直接访问供应商。
+// Magpie 余额 Demo 0.0.2：只读 Magpie 网关，不直接访问供应商。
+//
+// 0.0.2 相比 0.0.1 只增加诊断能力与一处竞态加固，不改额度读取口径：
+// - 新增进程内环形日志（lib/log.js）与「运行日志」面板，供在真机上核对入口、刷新与错误；
+// - 刷新标记带时间戳与 TTL，避免 App 未重建数据订阅时留下幽灵刷新；
+// - 所有日志只含代码、计数、状态码与耗时，不含账户、额度与响应正文。
 
+import {
+  clearLog,
+  entryLine,
+  error,
+  info,
+  logCapacity,
+  logCount,
+  logCounts,
+  logEntries,
+  logText,
+  warn,
+} from './log.js'
+
+const VERSION = '0.0.2'
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425'
 const QUOTA_PATH = '/v1/magpie/quotas'
 const MAX_RESPONSE_BYTES = 512 * 1024
@@ -9,6 +28,10 @@ const MAX_PANEL_COMPONENTS = 100
 const MAX_VISIBLE_ENTRIES = 8
 const MAX_WINDOWS_PER_ENTRY = 6
 const STALE_AFTER_MS = 5 * 60 * 1000
+// 刷新标记的有效期：超过则作废，避免迟到的标记在空闲时触发查询。
+const REFRESH_REQUEST_TTL_MS = 120 * 1000
+// 日志面板每次最多展示的条数（新→旧）。
+const MAX_LOG_LINES = 16
 
 // Demo 只使用进程内缓存；重启引擎后会重新从 Magpie 读取。
 const cache = {
@@ -16,11 +39,13 @@ const cache = {
   readAt: null,
   loading: false,
   failed: false,
+  lastError: '',
 }
 
 // 同一引擎内合并并发刷新，避免多会话同时点击时重复请求 Magpie。
 let inFlight = null
-const refreshRequested = new Set()
+// 待刷新标记：scopeKey → 设置时间。App 重建数据订阅时消费。
+const refreshRequests = new Map()
 
 const words = {
   zh: {
@@ -51,6 +76,16 @@ const words = {
     noWindow: '没有额度窗口',
     gatewayError: '无法连接 Magpie 网关。请确认网关运行，并检查 MAGPIE_GATEWAY_URL。',
     formatError: 'Magpie 返回的数据格式暂不支持。',
+    openLog: '运行日志',
+    logTitle: 'Magpie 运行日志',
+    logHint: '只含代码、计数与耗时，不含账户、额度或响应正文。时间为 UTC。',
+    copyLog: '复制日志',
+    clearLog: '清空',
+    logEmpty: '暂无日志记录。',
+    logCopied: '日志已复制',
+    logCleared: '日志已清空',
+    logNoDetail: '（无附加信息）',
+    logCount: (n, cap) => `已记录 ${n}/${cap} 条`,
   },
   en: {
     initial: 'Not loaded yet. Tap “Refresh” to query Magpie.',
@@ -80,6 +115,16 @@ const words = {
     noWindow: 'No quota windows',
     gatewayError: 'Cannot reach the Magpie gateway. Check that it is running and verify MAGPIE_GATEWAY_URL.',
     formatError: 'The Magpie response format is not supported yet.',
+    openLog: 'Run log',
+    logTitle: 'Magpie run log',
+    logHint: 'Codes, counts and durations only; no accounts, balances or response bodies. Times are UTC.',
+    copyLog: 'Copy log',
+    clearLog: 'Clear',
+    logEmpty: 'No log entries yet.',
+    logCopied: 'Log copied',
+    logCleared: 'Log cleared',
+    logNoDetail: '(no detail)',
+    logCount: (n, cap) => `${n}/${cap} entries`,
   },
 }
 
@@ -149,6 +194,71 @@ function percentage(value) {
 
 function scopeKey(scope) {
   return scope?.sessionId ? `session:${scope.sessionId}` : 'features'
+}
+
+// 日志里只写入口类型，不写会话标识本身。
+function scopeTag(scope) {
+  return scope?.sessionId ? 'session' : 'features'
+}
+
+/** 当前生效的网关地址来源与端点；不返回值可能含凭据的部分。 */
+export function gatewayEndpoint() {
+  const raw = String(process.env.MAGPIE_GATEWAY_URL || '').trim()
+  const source = raw ? 'env' : 'default'
+  const base = (raw || DEFAULT_GATEWAY).replace(/\/+$/, '')
+  try {
+    const url = new URL(`${base}${QUOTA_PATH}`)
+    return { source, origin: `${url.protocol}//${url.host}`, path: url.pathname }
+  } catch {
+    return { source: 'invalid', origin: '(invalid-url)', path: '' }
+  }
+}
+
+function mirrorFlag() {
+  const value = String(process.env.MAGPIE_QUOTA_LOG || '').trim().toLowerCase()
+  return value === '1' || value === 'true' || value === 'on' || value === 'console' || value === 'debug'
+}
+
+/** 把异常收敛成短代码：既有本插件自抛的 http-500，也有网络层 ECONNREFUSED。 */
+function errorCode(err) {
+  const candidates = [err?.cause?.code, err?.code, err?.name, err?.message]
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue
+    if (/^[a-z0-9_.-]{1,40}$/i.test(candidate)) return candidate.slice(0, 40)
+  }
+  return 'error'
+}
+
+/** 记录一次待刷新标记，并顺手清掉过期标记。返回当前待处理数量。 */
+export function markRefreshRequest(key, now = Date.now()) {
+  refreshRequests.set(key, now)
+  for (const [candidate, at] of refreshRequests) {
+    if (now - at > REFRESH_REQUEST_TTL_MS) refreshRequests.delete(candidate)
+  }
+  return refreshRequests.size
+}
+
+/** 消费待刷新标记：none 表示没有标记，expired 表示标记已过期并被丢弃。 */
+export function takeRefreshRequest(key, now = Date.now()) {
+  const at = refreshRequests.get(key)
+  if (at === undefined) return 'none'
+  refreshRequests.delete(key)
+  return now - at > REFRESH_REQUEST_TTL_MS ? 'expired' : 'fresh'
+}
+
+export function pendingRefreshCount() {
+  return refreshRequests.size
+}
+
+/** 仅测试使用：清空标记与缓存，避免用例之间互相影响。 */
+export function resetStateForTest() {
+  refreshRequests.clear()
+  cache.entries = null
+  cache.readAt = null
+  cache.loading = false
+  cache.failed = false
+  cache.lastError = ''
+  inFlight = null
 }
 
 /** 接受 CLI／HTTP 的数组，以及 Magpie HTTP 常用的 { data: [...] } 包装格式。 */
@@ -312,13 +422,20 @@ export function buildSections(entries, locale = 'zh') {
   return sections
 }
 
+function cacheState() {
+  if (cache.loading) return 'loading'
+  if (cache.failed) return 'failed'
+  if (cache.entries === null) return 'empty-cache'
+  return 'ready'
+}
+
 function panelData(locale) {
   const t = words[locale]
   const readTime = cache.readAt ? Date.parse(cache.readAt) : NaN
   const stale = Number.isFinite(readTime) && Date.now() - readTime > STALE_AFTER_MS
   let status
   if (cache.loading) status = t.loading
-  else if (cache.failed) status = t.failed
+  else if (cache.failed) status = cache.lastError ? `${t.failed} [${cache.lastError}]` : t.failed
   else if (cache.entries === null) status = t.initial
   else if (cache.entries.length === 0) status = t.empty
   else if (stale) status = t.stale
@@ -334,6 +451,36 @@ function panelData(locale) {
   return { status, updatedAt, sections }
 }
 
+/** 日志面板的表头：版本、占用、计数、网关来源与缓存状态。 */
+export function buildLogStatus(locale = 'zh') {
+  const lang = languageOf(locale)
+  const t = words[lang]
+  const counts = logCounts()
+  const endpoint = gatewayEndpoint()
+  return [
+    `v${VERSION}`,
+    t.logCount(logCount(), logCapacity()),
+    `info ${counts.info} · warn ${counts.warn} · error ${counts.error}`,
+    `gateway=${endpoint.source}`,
+    `cache=${cacheState()}`,
+    `pending=${pendingRefreshCount()}`,
+  ].join(' · ')
+}
+
+/** 日志面板的分组：最新一条在最上面。 */
+export function buildLogLines(locale = 'zh', limit = MAX_LOG_LINES) {
+  const lang = languageOf(locale)
+  const t = words[lang]
+  return logEntries(limit).reverse().map((entry) => ({
+    label: entryLine(entry).slice(0, 190),
+    children: entry.detail
+      ? [entry.level === 'info'
+        ? { type: 'text', text: entry.detail, tone: 'muted' }
+        : { type: 'callout', text: entry.detail, tone: entry.level === 'error' ? 'bad' : 'warn' }]
+      : [{ type: 'text', text: t.logNoDetail, tone: 'muted' }],
+  }))
+}
+
 async function readJsonLimited(response) {
   const contentLength = response.headers?.get?.('content-length')
   const advertisedLength = contentLength ? Number(contentLength) : NaN
@@ -344,8 +491,9 @@ async function readJsonLimited(response) {
   const reader = response.body?.getReader?.()
   if (!reader) {
     const text = await response.text()
-    if (Buffer.byteLength(text, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('response-too-large')
-    return JSON.parse(text)
+    const size = Buffer.byteLength(text, 'utf8')
+    if (size > MAX_RESPONSE_BYTES) throw new Error('response-too-large')
+    return { payload: JSON.parse(text), bytes: size }
   }
 
   const chunks = []
@@ -371,22 +519,30 @@ async function readJsonLimited(response) {
     bytes.set(chunk, offset)
     offset += chunk.byteLength
   }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  return { payload: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), bytes: total }
 }
 
 export async function readQuotaList() {
+  const started = Date.now()
+  const endpoint = gatewayEndpoint()
   const base = String(process.env.MAGPIE_GATEWAY_URL || DEFAULT_GATEWAY).replace(/\/+$/, '')
   let url
   try {
     url = new URL(`${base}${QUOTA_PATH}`)
   } catch {
+    error('fetch.invalid-url', `source=${endpoint.source}`)
     throw new Error('invalid-url')
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('invalid-url')
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    error('fetch.invalid-url', `protocol=${url.protocol}`)
+    throw new Error('invalid-url')
+  }
 
   if (typeof globalThis.fetch !== 'function' || typeof AbortController !== 'function') {
+    error('fetch.unavailable', 'no global fetch/AbortController')
     throw new Error('fetch-unavailable')
   }
+  info('fetch.start', `source=${endpoint.source} endpoint=${endpoint.origin}${endpoint.path}`)
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 6000)
   try {
@@ -395,26 +551,49 @@ export async function readQuotaList() {
       headers: { accept: 'application/json' },
       signal: controller.signal,
     })
-    if (!response.ok) throw new Error(`http-${response.status}`)
+    if (!response.ok) {
+      error('fetch.status', `status=${response.status} ms=${Date.now() - started}`)
+      throw new Error(`http-${response.status}`)
+    }
     const contentType = response.headers?.get?.('content-type') || ''
-    if (contentType && !/json/i.test(contentType)) throw new Error('unexpected-content-type')
-    return normalizeMagpieResponse(await readJsonLimited(response))
+    if (contentType && !/json/i.test(contentType)) {
+      // 只记录主类型，不带 charset 之类的细节。
+      error('fetch.content-type', `type=${safeText(contentType.split(';')[0], 40)}`)
+      throw new Error('unexpected-content-type')
+    }
+    const { payload, bytes } = await readJsonLimited(response)
+    const entries = normalizeMagpieResponse(payload)
+    info('fetch.ok', `status=${response.status} bytes=${bytes} items=${entries.length} ms=${Date.now() - started}`)
+    return { entries, status: response.status, bytes }
+  } catch (err) {
+    // 状态码、内容类型等已在上方记过；这里只补网络层与解析类错误，避免重复条目。
+    if (!/^(response-too-large|unsupported-response|unexpected-content-type|http-\d+)$/.test(String(err?.message))) {
+      error('fetch.failed', `code=${errorCode(err)} ms=${Date.now() - started}`)
+    }
+    throw err
   } finally {
     clearTimeout(timeout)
   }
 }
 
 async function refreshCache() {
-  if (inFlight) return inFlight
+  if (inFlight) {
+    info('fetch.coalesced', 'reuse in-flight read')
+    return inFlight
+  }
   inFlight = (async () => {
     try {
-      const entries = await readQuotaList()
+      const { entries } = await readQuotaList()
       cache.entries = entries
       cache.readAt = new Date().toISOString()
       cache.failed = false
-    } catch {
-      // 错误只用本地化状态呈现，不把原始网络异常或响应正文回显到界面。
+      cache.lastError = ''
+    } catch (err) {
+      // 错误只用本地化状态与短代码呈现，不把原始网络异常或响应正文回显到界面。
+      const code = errorCode(err)
       cache.failed = true
+      cache.lastError = code
+      warn('cache.retained', `reason=${code}`)
     } finally {
       cache.loading = false
       inFlight = null
@@ -424,12 +603,27 @@ async function refreshCache() {
 }
 
 export const name = 'local-magpie-quota'
+export const version = VERSION
 
 export function apply(ctx) {
+  const endpoint = gatewayEndpoint()
+  info('plugin.load', [
+    `v${VERSION}`,
+    `node=${process.versions?.node || 'unknown'}`,
+    `mirror=${mirrorFlag() ? 'on' : 'off'}`,
+    `gateway=${endpoint.source}`,
+    `endpoint=${endpoint.origin}${endpoint.path}`,
+  ].join(' '))
+
   ctx.inject(['dshGo'], (ctx) => {
-    // 状态条只作为面板入口；0.0.1 不冒充当前模型名称。
+    // 状态条只作为面板入口；0.0.2 仍不冒充当前模型名称。
+    let stripLogged = false
     ctx.dshGo.strip('magpie-quota-strip', (scope, emit, caps) => {
       const locale = languageOf(caps?.locale)
+      if (!stripLogged) {
+        stripLogged = true
+        info('strip.render', `locale=${locale}`)
+      }
       emit({ text: locale === 'en' ? 'Magpie balance' : 'Magpie余额', icon: 'wallet' })
       return () => {}
     })
@@ -448,7 +642,10 @@ export function apply(ctx) {
             { type: 'text', text: { $: 'data.updatedAt' }, tone: 'muted' },
             {
               type: 'actions',
-              items: [{ label: t.refresh, action: 'refresh', icon: 'refresh' }],
+              items: [
+                { label: t.refresh, action: 'refresh', icon: 'refresh' },
+                { label: t.openLog, action: 'openLog' },
+              ],
             },
             { type: 'accordion', expanded: false, items: { $: 'data.sections' } },
           ],
@@ -458,24 +655,102 @@ export function apply(ctx) {
         const locale = languageOf(caps?.locale)
         const key = scopeKey(scope)
         let active = true
+        const entries = cache.entries ? cache.entries.length : 0
+        info('panel.open', `scope=${scopeTag(scope)} cache=${cacheState()} entries=${entries}`)
         emit(panelData(locale))
 
         // 只有用户显式点按刷新，才发起一次 Magpie GET 请求。
-        if (refreshRequested.delete(key)) {
+        const flag = takeRefreshRequest(key)
+        if (flag === 'fresh') {
+          // 标记被消费：说明动作后 App 确实重建了数据订阅。
+          info('refresh.consume', 'flag=fresh source=data-subscribe')
           cache.loading = true
           emit(panelData(locale))
           void refreshCache().then(() => {
             if (active) emit(panelData(locale))
           })
+        } else if (flag === 'expired') {
+          warn('refresh.consume', `flag=expired ttl=${REFRESH_REQUEST_TTL_MS / 1000}s dropped`)
+        } else {
+          // 没有标记：普通打开。这条与 refresh.consume/flag=fresh 对照即可判断刷新链路。
+          info('refresh.consume', 'flag=none')
         }
-        return () => { active = false }
+        return () => {
+          active = false
+          info('panel.close', `scope=${scopeTag(scope)}`)
+        }
       },
       actions: {
         refresh: (scope) => {
-          refreshRequested.add(scopeKey(scope))
+          const key = scopeKey(scope)
+          const pending = markRefreshRequest(key)
+          info('refresh.request', `scope=${scopeTag(scope)} pending=${pending} ttl=${REFRESH_REQUEST_TTL_MS / 1000}s`)
           return { refresh: true }
+        },
+        openLog: () => {
+          info('log.open', 'panel=magpie-quota-log')
+          return { open: 'panel:magpie-quota-log' }
+        },
+      },
+    })
+
+    // 诊断面板：只读环形日志，可复制到剪贴板带出来。
+    ctx.dshGo.panel('magpie-quota-log', {
+      view: (scope, caps) => {
+        const locale = languageOf(caps?.locale)
+        const t = words[locale]
+        return {
+          v: 2,
+          type: 'stack',
+          title: t.logTitle,
+          children: [
+            { type: 'text', text: { $: 'data.status' }, tone: 'muted' },
+            { type: 'text', text: t.logHint, tone: 'muted' },
+            {
+              type: 'actions',
+              items: [
+                { label: t.copyLog, action: 'copyAll' },
+                { label: t.clearLog, action: 'clear' },
+                { label: t.refresh, action: 'reload', icon: 'refresh' },
+              ],
+            },
+            { type: 'accordion', expanded: true, items: { $: 'data.lines' } },
+          ],
+        }
+      },
+      data: (scope, emit, caps) => {
+        const locale = languageOf(caps?.locale)
+        let active = true
+        info('logpanel.open', `scope=${scopeTag(scope)} count=${logCount()}`)
+        emit({ status: buildLogStatus(locale), lines: buildLogLines(locale) })
+        return () => {
+          active = false
+        }
+      },
+      actions: {
+        copyAll: () => {
+          const text = logText()
+          if (!text) return { toast: words.zh.logEmpty }
+          info('log.copy', `chars=${text.length}`)
+          return { copy: text, toast: words.zh.logCopied }
+        },
+        clear: () => {
+          const before = logCount()
+          clearLog()
+          // 清空后再记一条，仍能看出操作发生过。
+          info('log.clear', `removed=${before}`)
+          return {
+            patch: { status: buildLogStatus('zh'), lines: buildLogLines('zh') },
+            toast: words.zh.logCleared,
+          }
+        },
+        reload: () => {
+          info('log.reload', `count=${logCount()}`)
+          return { patch: { status: buildLogStatus('zh'), lines: buildLogLines('zh') } }
         },
       },
     })
   })
 }
+
+export { logEntries }
