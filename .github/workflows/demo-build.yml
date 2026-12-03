@@ -69,14 +69,12 @@ jobs:
         run: |
           {
             echo '### checker: manifest + static views'
-            echo '\`\`\`'
-            cat .tmp/check/manifest.txt 2>/dev/null || echo '(missing)'
-            echo '\`\`\`'
+            echo
+            sed 's/^/    /' .tmp/check/manifest.txt 2>/dev/null || echo '    (missing)'
             echo
             echo '### checker: --load (dynamic binding is a known coverage limit)'
-            echo '\`\`\`'
-            cat .tmp/check/load.txt 2>/dev/null || echo '(missing)'
-            echo '\`\`\`'
+            echo
+            sed 's/^/    /' .tmp/check/load.txt 2>/dev/null || echo '    (missing)'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package plugin
