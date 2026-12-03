@@ -1,12 +1,12 @@
-# Magpie Quota · Demo 0.0.2
+# Magpie Quota · Demo 0.0.3
 
-这是 dsh-go 手机原生插件的第二个演示版：在 0.0.1 的只读额度面板之上，加了**运行日志**和一处刷新竞态加固，方便在真机上定位问题。
+这是 dsh-go 手机原生插件的第三个演示版：在 0.0.2 的只读额度面板和运行日志之上，修复手动刷新不触发网关请求的问题。
 
 ## 这一版新增
 
 - **运行日志面板**（`magpie-quota-log`）：进程内环形缓冲（120 条），记录插件加载、面板打开／关闭、刷新请求与消费、网关读取的状态码／字节数／耗时、错误短代码、日志面板自身操作。只含代码与计数，**不含账户、余额、响应正文或会话标识**。
 - **「复制日志」按钮**：把最近日志（≤7000 字）写进剪贴板，可直接贴出来做汇报；另有「清空」「刷新」。
-- **刷新标记带 TTL**：待刷新标记从「一次性 Set」改成「scopeKey → 时间」，120 秒后自动作废。这样即使 App 没有在动作后重建数据订阅，也不会留下一条幽灵标记，在之后任意一次打开面板时凭空触发查询。
+- **手动刷新直接读取**：点击动作立即发起 Magpie GET，并向当前已打开的面板订阅推送读取中和最终结果；不再依赖 App 在动作后重建 data feed。进行中的读取会合并处理，避免重复请求。
 - **失败状态带短错误码**：例如 `[ECONNREFUSED]`、`[http-500]`，帮助区分「网关没起」和「网关返回错误」。
 - **GitHub Actions 打包**：`.github/workflows/demo-build.yml` 跑离线测试、用 dsh-go 自带检查器核对原生界面，并把 `tgz` / `zip` 作为这一轮运行的构建产物（Artifacts）附上。
 
@@ -21,19 +21,19 @@
 
 ## 安装（手机本机引擎）
 
-从 [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml) 最近一次运行的 Artifacts 里下载 `local-magpie-quota-package.zip`，解出 `local-magpie-quota-0.0.2.tgz` 放到手机「下载」目录后：
+从 [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml) 最近一次运行的 Artifacts 里下载 `local-magpie-quota-package.zip`，解出 `local-magpie-quota-0.0.3.tgz` 放到手机「下载」目录后：
 
 ```sh
 # 1. 在 App「终端」里执行：
-dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
+dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.3.tgz
 # 2. 改动的是 lib/ 代码，装完要在 App「引擎」页重启引擎才会加载
 ```
 
 `zip` 是备用形态（解压后按目录安装）：
 
 ```sh
-cd /sdcard/Download && unzip local-magpie-quota-0.0.2.zip
-dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2
+cd /sdcard/Download && unzip local-magpie-quota-0.0.3.zip
+dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.3
 ```
 
 ## 数据源与日志开关
@@ -65,4 +65,5 @@ node <dsh-go>/sdk/plugin-kit/bin/check.mjs . --load --lang zh
 ## 版本
 
 - `0.0.1`：首个面板 Demo——入口、额度列表、进度显示、到期提示、手动刷新。
-- `0.0.2`：新增运行日志面板与复制；刷新标记加 TTL；失败状态带短错误码；CI 打包。
+- `0.0.2`：新增运行日志面板与复制；刷新状态带短错误码；CI 打包。
+- `0.0.3`：修复手动刷新；动作直接发起 GET，并推送结果到打开的面板订阅。
