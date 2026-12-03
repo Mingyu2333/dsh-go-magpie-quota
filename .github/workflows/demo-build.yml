@@ -1,0 +1,136 @@
+# demo 分支的打包流水线：跑离线测试、用 dsh-go 自带的检查器核对原生界面，
+# 然后把插件打成可直接安装的 tgz / zip，附在固定 tag 的 Release 上供手机下载。
+#
+# 安装（手机本机引擎的终端里）：
+#   dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
+#
+# 检查器分两步：
+#   1) 清单与静态视图（硬门禁，失败让流水线变红）
+#   2) --load 加载宿主半侧（对 accordion.items 的动态绑定会误报“没有一项能画”，
+#      这是检查器不订阅 panel data feed 的覆盖限制，因此 continue-on-error，
+#      结果写进 job summary 并作为 Release 附件 check.txt 公开，便于没有本机环境的人核对）
+
+name: demo-build
+
+on:
+  push:
+    branches: [demo]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      PLUGIN_DIR: plugins/local-magpie-quota
+      KIT: .tmp/dsh-go/sdk/plugin-kit/bin/check.mjs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Report tool versions
+        run: |
+          node --version
+          npm --version
+
+      - name: Offline tests
+        working-directory: plugins/local-magpie-quota
+        run: npm test
+
+      - name: Fetch dsh-go plugin kit
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/ccch1mneyyy/dsh-go.git .tmp/dsh-go
+          git -C .tmp/dsh-go sparse-checkout set sdk/plugin-kit
+          test -f "$KIT"
+
+      - name: Check manifest and static views
+        run: |
+          mkdir -p .tmp/check
+          node "$KIT" "$PLUGIN_DIR" --lang zh | tee .tmp/check/manifest.txt
+
+      - name: Check loaded host and dynamic views
+        continue-on-error: true
+        run: |
+          mkdir -p .tmp/check
+          node "$KIT" "$PLUGIN_DIR" --load --lang zh > .tmp/check/load.txt 2>&1 || true
+          cat .tmp/check/load.txt
+
+      - name: Summarise checker output
+        if: always()
+        run: |
+          {
+            echo '### checker: manifest + static views'
+            echo '```'
+            cat .tmp/check/manifest.txt 2>/dev/null || echo '(missing)'
+            echo '```'
+            echo
+            echo '### checker: --load (dynamic binding is a known coverage limit)'
+            echo '```'
+            cat .tmp/check/load.txt 2>/dev/null || echo '(missing)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package plugin
+        working-directory: plugins/local-magpie-quota
+        run: |
+          npm pack --ignore-scripts
+          TARBALL="$(ls local-magpie-quota-*.tgz | head -n1)"
+          NAME="${TARBALL%.tgz}"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$TARBALL" "$GITHUB_WORKSPACE/dist/"
+          # 备用形态：解压即可用的目录，方便按路径安装或直接看文件。
+          mkdir -p "$GITHUB_WORKSPACE/dist/$NAME"
+          cp package.json cordis.patch.yml README.md "$GITHUB_WORKSPACE/dist/$NAME/"
+          cp -R lib test "$GITHUB_WORKSPACE/dist/$NAME/"
+          (cd "$GITHUB_WORKSPACE/dist" && zip -qr "$NAME.zip" "$NAME")
+          ls -l "$GITHUB_WORKSPACE/dist"
+
+      - name: Attach checker report to build outputs
+        if: always()
+        run: |
+          mkdir -p dist
+          {
+            echo "commit: $GITHUB_SHA"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "== manifest + static views =="
+            cat .tmp/check/manifest.txt 2>/dev/null || echo '(not produced)'
+            echo
+            echo "== --load (known coverage limit on data bindings) =="
+            cat .tmp/check/load.txt 2>/dev/null || echo '(not produced)'
+          } > dist/check.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-magpie-quota-package
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: local-magpie-quota-package
+          path: dist
+
+      - name: Publish demo-build release
+        run: |
+          if ! gh release view demo-build > /dev/null 2>&1; then
+            gh release create demo-build \
+              --target "$GITHUB_SHA" \
+              --title "Demo build (latest)" \
+              --notes "手机测试用的最新 Demo 包。安装步骤与测试清单见仓库 docs/demo-0.0.2.md。check.txt 是本次构建的检查器原始输出。"
+          fi
+          gh release upload demo-build dist/* --clobber
+          gh release view demo-build --json tagName,assets --jq '.tagName, (.assets[].name)'
