@@ -1,14 +1,17 @@
 # demo 分支的打包流水线：跑离线测试、用 dsh-go 自带的检查器核对原生界面，
-# 然后把插件打成可直接安装的 tgz / zip，附在固定 tag 的 Release 上供手机下载。
+# 然后把插件打成可直接安装的 tgz / zip，作为构建产物（artifact）附在这一轮运行上。
 #
-# 安装（手机本机引擎的终端里）：
-#   dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
+# 用法：Actions → demo-build → 选最近一次运行 → Artifacts → local-magpie-quota-package
+#   local-magpie-quota-0.0.2.tgz   直接安装：
+#     dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
+#   local-magpie-quota-0.0.2.zip   解压后按目录安装
+#   check.txt                      检查器原始输出（含已知的动态绑定提示）
 #
 # 检查器分两步：
 #   1) 清单与静态视图（硬门禁，失败让流水线变红）
 #   2) --load 加载宿主半侧（对 accordion.items 的动态绑定会误报“没有一项能画”，
 #      这是检查器不订阅 panel data feed 的覆盖限制，因此 continue-on-error，
-#      结果写进 job summary 并作为 Release 附件 check.txt 公开，便于没有本机环境的人核对）
+#      结果写进 job summary 与 check.txt）
 
 name: demo-build
 
@@ -18,7 +21,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
@@ -33,10 +36,11 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Report tool versions
+      - name: Report tool versions and commit
         run: |
           node --version
           npm --version
+          git log -1 --format='%h %s'
 
       - name: Offline tests
         working-directory: plugins/local-magpie-quota
@@ -65,14 +69,14 @@ jobs:
         run: |
           {
             echo '### checker: manifest + static views'
-            echo '```'
+            echo '\`\`\`'
             cat .tmp/check/manifest.txt 2>/dev/null || echo '(missing)'
-            echo '```'
+            echo '\`\`\`'
             echo
             echo '### checker: --load (dynamic binding is a known coverage limit)'
-            echo '```'
+            echo '\`\`\`'
             cat .tmp/check/load.txt 2>/dev/null || echo '(missing)'
-            echo '```'
+            echo '\`\`\`'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package plugin
@@ -90,7 +94,7 @@ jobs:
           (cd "$GITHUB_WORKSPACE/dist" && zip -qr "$NAME.zip" "$NAME")
           ls -l "$GITHUB_WORKSPACE/dist"
 
-      - name: Attach checker report to build outputs
+      - name: Write checker report into the artifacts
         if: always()
         run: |
           mkdir -p dist
@@ -110,27 +114,3 @@ jobs:
           name: local-magpie-quota-package
           path: dist/*
           if-no-files-found: error
-
-  release:
-    needs: verify
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: local-magpie-quota-package
-          path: dist
-
-      - name: Publish demo-build release
-        run: |
-          if ! gh release view demo-build > /dev/null 2>&1; then
-            gh release create demo-build \
-              --target "$GITHUB_SHA" \
-              --title "Demo build (latest)" \
-              --notes "手机测试用的最新 Demo 包。安装步骤与测试清单见仓库 docs/demo-0.0.2.md。check.txt 是本次构建的检查器原始输出。"
-          fi
-          gh release upload demo-build dist/* --clobber
-          gh release view demo-build --json tagName,assets --jq '.tagName, (.assets[].name)'
