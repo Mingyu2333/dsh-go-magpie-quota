@@ -91,7 +91,7 @@ test('gateway endpoint reports its source without echoing credentials', () => {
   assert.equal(fallback.origin, 'http://127.0.0.1:3425')
   assert.equal(fallback.path, '/v1/magpie/quotas')
 
-  process.env.MAGPIE_GATEWAY_URL = 'http://fixture-user:fixture-value@127.0.0.1:9999/gw'
+  process.env.MAGPIE_GATEWAY_URL = 'http://fixture-user:fixture-pass@127.0.0.1:9999/gw'
   const custom = gatewayEndpoint()
   assert.equal(custom.source, 'env')
   assert.ok(custom.path.endsWith('/v1/magpie/quotas'))
