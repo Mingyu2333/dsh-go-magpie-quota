@@ -2,9 +2,9 @@
 # 然后把插件打成可直接安装的 tgz / zip，作为构建产物（artifact）附在这一轮运行上。
 #
 # 用法：Actions → demo-build → 选最近一次运行 → Artifacts → local-magpie-quota-package
-#   local-magpie-quota-0.0.2.tgz   直接安装：
-#     dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.2.tgz
-#   local-magpie-quota-0.0.2.zip   解压后按目录安装
+#   local-magpie-quota-0.0.3.tgz   直接安装：
+#     dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.3.tgz
+#   local-magpie-quota-0.0.3.zip   解压后按目录安装
 #   check.txt                      检查器原始输出（含已知的动态绑定提示）
 #
 # 检查器分两步：
