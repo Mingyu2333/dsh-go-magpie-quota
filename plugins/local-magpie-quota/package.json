@@ -30,13 +30,19 @@
     },
     "icon": "wallet",
     "contributes": {
+      "composer.actions": [
+        {
+          "id": "magpie-quota-toggle",
+          "label": {
+            "zh": "余额",
+            "en": "Balance"
+          },
+          "icon": "wallet"
+        }
+      ],
       "composer.strip": [
         {
           "id": "magpie-quota-strip",
-          "text": {
-            "zh": "Magpie余额",
-            "en": "Magpie balance"
-          },
           "icon": "wallet",
           "panel": "magpie-quota-panel"
         }

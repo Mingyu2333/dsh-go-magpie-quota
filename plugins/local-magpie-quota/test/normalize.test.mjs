@@ -26,7 +26,7 @@ test('manual refresh starts one GET, updates the panel, and retains cache on fai
   })
   process.env.MAGPIE_GATEWAY_URL = 'http://127.0.0.1:3425'
   const registrations = { panels: new Map(), strips: new Map() }
-  const host = { inject(_deps, callback) { callback({ dshGo: { strip(id, definition) { registrations.strips.set(id, definition) }, panel(id, definition) { registrations.panels.set(id, definition) } } }) } }
+  const host = { inject(_deps, callback) { callback({ dshGo: { on() {}, strip(id, definition) { registrations.strips.set(id, definition) }, panel(id, definition) { registrations.panels.set(id, definition) } } }) } }
   apply(host)
   const panel = registrations.panels.get('magpie-quota-panel')
   const history = []
