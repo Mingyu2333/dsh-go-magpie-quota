@@ -1,4 +1,4 @@
-// Magpie 余额 Demo 0.0.3：只读 Magpie 网关，不直接访问供应商。
+// Magpie 余额 Demo 0.0.4：只读 Magpie 网关，不直接访问供应商。
 //
 // 0.0.3 修复手动刷新：面板动作直接发起一次 GET，并更新当前面板订阅；
 // 不再假定 `{ refresh: true }` 会重建 data feed。日志仍不含账户、额度或响应正文。
@@ -15,8 +15,9 @@ import {
   logText,
   warn,
 } from './log.js'
+import { createVisibilityStore, entryVisibilityKey, visibilityPage } from './visibility.js'
 
-const VERSION = '0.0.3'
+const VERSION = '0.0.4'
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425'
 const QUOTA_PATH = '/v1/magpie/quotas'
 const MAX_RESPONSE_BYTES = 512 * 1024
@@ -62,6 +63,7 @@ const words = {
     kind: '类型',
     balance: '余额／积分',
     used: '已用',
+    usedTotal: (ratio) => '已用 / 总额：' + ratio,
     remaining: '剩余',
     reset: '额度重置',
     expires: '即将到期',
@@ -72,6 +74,25 @@ const words = {
     noWindow: '没有额度窗口',
     gatewayError: '无法连接 Magpie 网关。请确认网关运行，并检查 MAGPIE_GATEWAY_URL。',
     formatError: 'Magpie 返回的数据格式暂不支持。',
+    manageVisibility: '管理显示',
+    visibilityLoading: '正在读取显示设置…',
+    visibilityReadFailed: '显示设置读取失败；暂按全部显示。',
+    visibilitySaveFailed: '未能保存显示设置，旧设置已保留。',
+    visibilityLimit: '隐藏项已达上限，请先恢复部分项目。',
+    visibilityMissing: '项目已变化，请重新打开显示管理。',
+    visibilityInitial: '请先在额度面板手动刷新。',
+    visibilityPage: (page, pages) => '第 ' + page + ' / ' + pages + ' 页',
+    previousPage: '上一页',
+    nextPage: '下一页',
+    showAll: '显示全部',
+    hideItem: '隐藏',
+    showItem: '显示',
+    itemHidden: '已隐藏',
+    itemShown: '已显示',
+    noIdentity: '项目标识缺失',
+    sharedIdentity: (n) => n + ' 条记录共用设置',
+    allHidden: '所有项目已隐藏；可在「管理显示」中恢复。',
+    hiddenCount: (n) => '已隐藏 ' + n + ' 项',
     openLog: '运行日志',
     logTitle: 'Magpie 运行日志',
     logHint: '只含代码、计数与耗时，不含账户、额度或响应正文。时间为 UTC。',
@@ -101,6 +122,7 @@ const words = {
     kind: 'Kind',
     balance: 'Balance / credits',
     used: 'Used',
+    usedTotal: (ratio) => 'Used / total: ' + ratio,
     remaining: 'Remaining',
     reset: 'Quota resets',
     expires: 'Expiring soon',
@@ -111,6 +133,25 @@ const words = {
     noWindow: 'No quota windows',
     gatewayError: 'Cannot reach the Magpie gateway. Check that it is running and verify MAGPIE_GATEWAY_URL.',
     formatError: 'The Magpie response format is not supported yet.',
+    manageVisibility: 'Manage visibility',
+    visibilityLoading: 'Loading visibility settings…',
+    visibilityReadFailed: 'Could not load visibility settings; showing all entries.',
+    visibilitySaveFailed: 'Save failed; previous settings kept.',
+    visibilityLimit: 'Hidden-entry limit reached.',
+    visibilityMissing: 'Entry changed; reopen visibility settings.',
+    visibilityInitial: 'Refresh from the quota panel first.',
+    visibilityPage: (page, pages) => 'Page ' + page + ' of ' + pages,
+    previousPage: 'Previous',
+    nextPage: 'Next',
+    showAll: 'Show all',
+    hideItem: 'Hide',
+    showItem: 'Show',
+    itemHidden: 'Hidden',
+    itemShown: 'Shown',
+    noIdentity: 'No stable identity',
+    sharedIdentity: (n) => n + ' records share this setting',
+    allHidden: 'All entries are hidden. Use Manage visibility to restore them.',
+    hiddenCount: (n) => n + ' hidden',
     openLog: 'Run log',
     logTitle: 'Magpie run log',
     logHint: 'Codes, counts and durations only; no accounts, balances or response bodies. Times are UTC.',
@@ -182,12 +223,6 @@ function timestampText(value, locale) {
   }
 }
 
-// Magpie 的百分比字段应落在 0–100；越界值不画百分比进度条。
-function percentage(value) {
-  const n = numeric(value)
-  return n !== null && n >= 0 && n <= 100 ? n : null
-}
-
 function scopeKey(scope) {
   return scope?.sessionId ? `session:${scope.sessionId}` : 'features'
 }
@@ -225,16 +260,25 @@ function errorCode(err) {
   return 'error'
 }
 
-/** 推送当前缓存状态到仍打开的额度面板。 */
-function emitPanelData() {
-  for (const subscriber of panelSubscribers) {
-    try {
-      subscriber.emit(panelData(subscriber.locale))
-    } catch {
-      // 单个已断开的面板订阅不应阻止其他订阅更新或让刷新卡在 loading。
-      warn('panel.emit.failed', 'code=emit-error')
-    }
+function notifyPanel(subscriber) {
+  try {
+    subscriber()
+  } catch {
+    // An expired subscriber must not interfere with other panels.
+    warn('panel.emit.failed', 'code=emit-error')
   }
+}
+
+function subscribePanelData(render, emit) {
+  const subscriber = () => emit(render())
+  panelSubscribers.add(subscriber)
+  notifyPanel(subscriber)
+  return () => panelSubscribers.delete(subscriber)
+}
+
+/** 推送额度缓存和显示偏好的最新状态。 */
+function emitPanelData() {
+  for (const subscriber of panelSubscribers) notifyPanel(subscriber)
 }
 
 /** 仅测试使用：清空订阅引用与缓存，避免用例之间互相影响。 */
@@ -257,49 +301,63 @@ export function normalizeMagpieResponse(payload) {
   throw new Error('unsupported-response')
 }
 
+function windowReading(window, t) {
+  const display = safeText(window?.display, 96)
+  const unit = safeText(window?.unit, 32)
+  if (window?.unlimited === true) return { text: t.unlimited }
+  if (window?.text === true) return { text: display }
+  const balance = numeric(window?.balance)
+  if (balance !== null) {
+    return { text: display || [String(balance), unit].filter(Boolean).join(' ') }
+  }
+
+  // Magpie's used/remaining are percentages; amount/limit are vendor counts.
+  const amount = numeric(window?.amount)
+  const limit = numeric(window?.limit)
+  const hasAmount = amount !== null && amount >= 0
+  const counts = hasAmount && limit > 0 ? (amount + ' / ' + limit + ' ' + unit).trim() : ''
+  const used = numeric(window?.used)
+  const remaining = numeric(window?.remaining)
+  const percentages = [used, remaining].filter((n) => n !== null)
+  if (percentages.length && percentages.every((n) => n >= 0 && n <= 100)) {
+    const usedPercent = used ?? (100 - remaining)
+    return { used: usedPercent, remaining: remaining ?? (100 - usedPercent), counts, display }
+  }
+
+  const raw = [used !== null && (t.used + ': ' + numberText(used)),
+    remaining !== null && (t.remaining + ': ' + numberText(remaining))].filter(Boolean).join(' · ')
+  return { text: counts ? t.usedTotal(counts)
+    : display || (hasAmount ? [String(amount), unit].filter(Boolean).join(' ') : raw) }
+}
+
 function summaryFor(entry, locale) {
   const t = words[locale]
   const balance = balanceText(entry?.balance)
   if (balance) return balance
   const windows = Array.isArray(entry?.windows) ? entry.windows : []
-  const first = windows.find((window) => percentage(window?.remaining) !== null)
-  if (first) return `${safeText(first.name, 48) || t.remaining} ${numberText(first.remaining)}%`
-  const usedOnly = windows.find((window) => percentage(window?.used) !== null)
-  if (usedOnly) return `${safeText(usedOnly.name, 48) || t.remaining} ${numberText(100 - percentage(usedOnly.used))}%`
-  const displayed = windows.find((window) => safeText(window?.display))
-  if (displayed) return `${safeText(displayed.name, 48)} ${safeText(displayed.display, 64)}`.trim()
-  return t.noValue
+  let summary = ''
+  for (const window of windows) {
+    const name = safeText(window?.name, 48)
+    const reading = windowReading(window, t)
+    if (reading.used !== undefined) return (name || t.remaining) + ' ' + numberText(reading.remaining) + '%'
+    if (!summary && reading.text) summary = [name, reading.text].filter(Boolean).join(' ')
+  }
+  return summary || t.noValue
 }
 
 function windowView(window, locale) {
   const t = words[locale]
   const name = safeText(window?.name, 64) || t.noWindow
-  const used = percentage(window?.used)
-  const remaining = percentage(window?.remaining)
-  const percent = used !== null ? used : remaining !== null ? 100 - remaining : null
+  const reading = windowReading(window, t)
   const children = []
 
-  if (percent !== null) {
-    const caption = []
-    if (used !== null) caption.push(`${t.used} ${numberText(used)}%`)
-    if (remaining !== null) caption.push(`${t.remaining} ${numberText(remaining)}%`)
-    if (!caption.length && safeText(window?.display)) caption.push(safeText(window.display, 80))
-    children.push({ type: 'progress', value: percent, max: 100, label: name, caption: caption.join(' · ') })
-  } else if (window?.unlimited === true) {
-    children.push({ type: 'text', text: `${name} · ${t.unlimited}` })
+  if (reading.used !== undefined) {
+    const ratio = reading.counts || (numberText(reading.used) + '% / 100%')
+    const caption = [t.usedTotal(ratio), t.remaining + ' ' + numberText(reading.remaining) + '%']
+    if (!reading.counts && reading.display) caption.push(reading.display)
+    children.push({ type: 'progress', value: reading.used, max: 100, label: name, caption: caption.join(' · ') })
   } else {
-    const display = safeText(window?.display, 96)
-    const amount = numeric(window?.amount)
-    const limit = numeric(window?.limit)
-    const unit = safeText(window?.unit, 32)
-    const rawUsed = numeric(window?.used)
-    const rawRemaining = numeric(window?.remaining)
-    const count = display || (amount !== null && limit !== null
-      ? `${numberText(amount)} / ${numberText(limit)} ${unit}`.trim()
-      : amount !== null ? `${numberText(amount)} ${unit}`.trim()
-        : rawUsed !== null || rawRemaining !== null
-          ? `${t.used}: ${numberText(rawUsed)} · ${t.remaining}: ${numberText(rawRemaining)}` : '')
-    children.push({ type: 'text', text: count ? `${name} · ${count}` : `${name} · ${t.noValue}` })
+    children.push({ type: 'text', text: name + ' · ' + (reading.text || t.noValue) })
   }
 
   const resetAt = timestampText(window?.resetsAt, locale)
@@ -416,8 +474,15 @@ function cacheState() {
   return 'ready'
 }
 
-function panelData(locale) {
+function panelData(locale, visibility) {
   const t = words[locale]
+  const entries = cache.entries ?? []
+  const waiting = visibility.status === 'loading'
+  const visible = waiting ? [] : visibility.hasHidden
+    ? entries.filter((entry) => !visibility.isHidden(entryVisibilityKey(entry)))
+    : entries
+  const hidden = waiting ? 0 : entries.length - visible.length
+  const allHidden = hidden > 0 && !visible.length
   const readTime = cache.readAt ? Date.parse(cache.readAt) : NaN
   const stale = Number.isFinite(readTime) && Date.now() - readTime > STALE_AFTER_MS
   let status
@@ -426,16 +491,52 @@ function panelData(locale) {
   else if (cache.entries === null) status = t.initial
   else if (cache.entries.length === 0) status = t.empty
   else if (stale) status = t.stale
-  else status = t.count(cache.entries.length)
+  else if (waiting) status = t.visibilityLoading
+  else if (allHidden) status = t.allHidden
+  else status = t.count(visible.length)
+  if (visibility.status === 'read-error') status += ' · ' + t.visibilityReadFailed
+  else if (hidden && status !== t.allHidden) status += ' · ' + (allHidden ? t.allHidden : t.hiddenCount(hidden))
 
   const updatedAt = cache.readAt
     ? `${t.updated}：${timestampText(cache.readAt, locale)}`
     : ''
-  const sections = cache.entries && cache.entries.length
-    ? buildSections(cache.entries, locale)
-    // 检查器及首次打开时没有缓存；提供可画的说明项，而不是空数组或伪额度。
-    : [{ label: status, children: [{ type: 'text', text: status }] }]
+  const emptyMessage = allHidden ? t.allHidden : status
+  const sections = visible.length
+    ? buildSections(visible, locale)
+    : [{ label: emptyMessage, children: [{ type: 'text', text: emptyMessage }] }]
   return { status, updatedAt, sections }
+}
+
+function visibilityPanelData(locale, visibility, pager) {
+  const t = words[locale]
+  if (visibility.status !== 'ready') {
+    return {
+      status: visibility.status === 'loading' ? t.visibilityLoading : t.visibilityReadFailed,
+      items: [],
+    }
+  }
+  const { rows, page, pages } = visibilityPage(cache.entries, pager.page)
+  pager.page = page
+  const items = rows.map(({ entry, key, count }) => {
+    const provider = safeText(entry?.provider, 80)
+    const name = safeText(entry?.name, 100) || provider || t.badEntry
+    const account = safeText(entry?.user, 96)
+    const from = safeText(entry?.from, 80)
+    const hidden = visibility.isHidden(key)
+    return {
+      title: safeText([name, account !== name && account].filter(Boolean).join(' · '), 180),
+      subtitle: [hidden ? t.itemHidden : t.itemShown, provider !== name && provider, from,
+        count > 1 && t.sharedIdentity(count)].filter(Boolean).join(' · '),
+      trailing: key ? (hidden ? t.showItem : t.hideItem) : t.noIdentity,
+      ...(key ? { action: { id: 'setVisibility', args: { key, hidden: !hidden } } } : {}),
+    }
+  })
+  let status = t.visibilityPage(page + 1, pages)
+  if (cache.loading) status = t.loading + ' · ' + status
+  else if (cache.failed) status = t.failed + ' · ' + status
+  else if (cache.entries === null) status = t.visibilityInitial
+  else if (!cache.entries.length) status = t.empty
+  return { status, items }
 }
 
 /** 日志面板的表头：版本、占用、计数、网关来源与缓存状态。 */
@@ -615,7 +716,36 @@ export function apply(ctx) {
       return () => {}
     })
 
-    // 面板初次打开只读内存缓存，不在空闲或打开“全部功能”时自动请求。
+    const visibility = createVisibilityStore()
+    const visibilityPagers = new Map()
+    let visibilityRead
+    function prepareVisibility() {
+      visibilityRead ??= visibility.load().then((ok) => {
+        if (!ok) warn('visibility.load.failed', 'code=read-error')
+        emitPanelData()
+      })
+      return visibilityRead
+    }
+
+    function moveVisibilityPage(scope, delta) {
+      const pager = visibilityPagers.get(scopeKey(scope))
+      if (pager && visibility.status === 'ready' && cache.entries?.length) {
+        pager.page += delta
+        emitPanelData()
+      }
+    }
+
+    function visibilityResult(outcome, locale) {
+      if (outcome === 'ok') {
+        emitPanelData()
+        return
+      }
+      warn('visibility.update.failed', 'code=' + outcome)
+      const t = words[locale]
+      return { toast: outcome === 'limit' ? t.visibilityLimit : t.visibilitySaveFailed }
+    }
+
+    // 面板初次打开只读缓存和本地偏好，不在空闲或打开“全部功能”时查询 Magpie。
     ctx.dshGo.panel('magpie-quota-panel', {
       view: (scope, caps) => {
         const locale = languageOf(caps?.locale)
@@ -632,6 +762,7 @@ export function apply(ctx) {
               items: [
                 { label: t.refresh, action: 'refresh', icon: 'refresh' },
                 { label: t.openLog, action: 'openLog' },
+                { label: t.manageVisibility, action: 'openVisibility', icon: 'settings' },
               ],
             },
             { type: 'accordion', expanded: false, items: { $: 'data.sections' } },
@@ -640,13 +771,12 @@ export function apply(ctx) {
       },
       data: (scope, emit, caps) => {
         const locale = languageOf(caps?.locale)
-        const subscriber = { scopeKey: scopeKey(scope), locale, emit }
         const entries = cache.entries ? cache.entries.length : 0
         info('panel.open', 'scope=' + scopeTag(scope) + ' cache=' + cacheState() + ' entries=' + entries)
-        panelSubscribers.add(subscriber)
-        emit(panelData(locale))
+        const cancel = subscribePanelData(() => panelData(locale, visibility), emit)
+        void prepareVisibility()
         return () => {
-          panelSubscribers.delete(subscriber)
+          cancel()
           info('panel.close', 'scope=' + scopeTag(scope))
         }
       },
@@ -668,6 +798,56 @@ export function apply(ctx) {
         openLog: () => {
           info('log.open', 'panel=magpie-quota-log')
           return { open: 'panel:magpie-quota-log' }
+        },
+        openVisibility: () => ({ open: 'panel:magpie-quota-visibility' }),
+      },
+    })
+
+    ctx.dshGo.panel('magpie-quota-visibility', {
+      view: (_scope, caps) => {
+        const t = words[languageOf(caps?.locale)]
+        return {
+          type: 'stack',
+          children: [
+            { type: 'text', text: { $: 'data.status' }, tone: 'muted' },
+            { type: 'actions', items: [
+              { label: t.previousPage, action: 'previousPage' },
+              { label: t.nextPage, action: 'nextPage' },
+              { label: t.showAll, action: 'showAll' },
+            ] },
+            { type: 'list', items: { $: 'data.items' } },
+          ],
+        }
+      },
+      data: (scope, emit, caps) => {
+        const locale = languageOf(caps?.locale)
+        const key = scopeKey(scope)
+        const pager = visibilityPagers.get(key) ?? { page: 0, subscribers: 0 }
+        visibilityPagers.set(key, pager)
+        pager.subscribers++
+        const cancel = subscribePanelData(() => visibilityPanelData(locale, visibility, pager), emit)
+        void prepareVisibility()
+        return () => {
+          if (cancel() && --pager.subscribers === 0) visibilityPagers.delete(key)
+        }
+      },
+      actions: {
+        previousPage: (scope) => moveVisibilityPage(scope, -1),
+        nextPage: (scope) => moveVisibilityPage(scope, 1),
+        setVisibility: async (_scope, event) => {
+          const locale = languageOf(event?.locale)
+          const { key, hidden } = event?.value ?? {}
+          if (typeof key !== 'string' || typeof hidden !== 'boolean'
+            || !cache.entries?.some((entry) => entryVisibilityKey(entry) === key)) {
+            return { toast: words[locale].visibilityMissing }
+          }
+          await prepareVisibility()
+          return visibilityResult(await visibility.setHidden(key, hidden), locale)
+        },
+        showAll: async (_scope, event) => {
+          const locale = languageOf(event?.locale)
+          await prepareVisibility()
+          return visibilityResult(await visibility.showAll(), locale)
         },
       },
     })

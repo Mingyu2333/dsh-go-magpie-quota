@@ -1,6 +1,6 @@
 {
   "name": "local-magpie-quota",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -50,6 +50,16 @@
           },
           "icon": "wallet",
           "placement": ["session.tab", "features"],
+          "presentation": "sheet"
+        },
+        {
+          "id": "magpie-quota-visibility",
+          "title": {
+            "zh": "管理显示",
+            "en": "Show/hide quota"
+          },
+          "icon": "settings",
+          "placement": ["features"],
           "presentation": "sheet"
         },
         {

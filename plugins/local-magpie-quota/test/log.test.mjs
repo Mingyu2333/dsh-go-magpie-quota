@@ -21,7 +21,7 @@ import {
 
 test('plugin identifies its demo version', () => {
   assert.equal(name, 'local-magpie-quota')
-  assert.equal(version, '0.0.3')
+  assert.equal(version, '0.0.4')
 })
 
 test('log ring drops the oldest entries at capacity', () => {
@@ -77,7 +77,7 @@ test('log panel renders newest-first accordion items with level tones', () => {
   assert.ok(lines.every((line) => line.label.length <= 190))
 
   const status = buildLogStatus('zh')
-  assert.match(status, /^v0\.0\.3/)
+  assert.ok(status.startsWith(`v${version} · `))
   assert.match(status, /error 1/)
   assert.match(status, /gateway=/)
   clearLog()

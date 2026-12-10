@@ -6,11 +6,13 @@
 
 这是 dsh-go 手机 App 的原生插件项目，不是 Cordis / Harness Web 插件。插件只读取 Magpie 提供的额度快照，不直接调用供应商、不保存供应商凭据，也不负责修改账户或额度。
 
-当前演示包为 `local-magpie-quota`，版本 `0.0.3`。源码位置：`plugins/local-magpie-quota/`；需求以 `docs/requirements.zh-CN.md` 为主，英文版在 `docs/requirements.md`；参考入口在 `docs/references.md`；最近测试结果与手机测试清单见 `docs/demo-0.0.3.md`（0.0.1、0.0.2 的记录保留在各自报告中）。
+当前演示包为 `local-magpie-quota`，版本 `0.0.4`。源码位置：`plugins/local-magpie-quota/`；需求以 `docs/requirements.zh-CN.md` 为主，英文版在 `docs/requirements.md`；参考入口在 `docs/references.md`；最近真机验证结果与手机测试清单见 `docs/demo-0.0.3.md`（0.0.1、0.0.2 的记录保留在各自报告中）。
 
 已实现的 Demo 范围：状态条入口；对话详情插件页签及“全部功能”面板；手动刷新 Magpie；进程内缓存；默认收起的动态额度组；百分比窗口显示已用进度与剩余百分比；余额／积分按返回值显示；如返回 `runsOut` / `runsOutAt` 则显示到期提示；失败时保留缓存并展示错误状态（带短错误码）；**运行日志面板**（进程内环形缓冲，可复制）。App 的 accordion 最多 8 组；超过时显示前 7 项和一项省略提示。
 
-尚未实现：聊天活动触发刷新与 5 分钟节流；项目显示／隐藏偏好；当前模型读取；本轮 token 统计；模型与共享额度的关联；跨进程持久缓存。不要仅凭计划、旧会话或本指南声称这些功能已实现。
+0.0.4 新增：逐项管理显示与引擎级持久偏好；进度条旁显示已用／总额。设置只保存项目哈希键，不保存额度快照。
+
+尚未实现：聊天活动触发刷新与 5 分钟节流；当前模型读取；本轮 token 统计；模型与共享额度的关联；跨进程持久缓存。不要仅凭计划、旧会话或本指南声称这些功能已实现。
 
 ## 2. 接手任务时的阅读顺序
 
@@ -23,9 +25,10 @@
 
 ## 3. 插件结构与关键路径
 
-- `plugins/local-magpie-quota/package.json`：npm 包与 `dshGo` 原生入口清单（两个面板：`magpie-quota-panel`、`magpie-quota-log`）。保持 `name`、patch 中的插件名和源码导出名一致。
+- `plugins/local-magpie-quota/package.json`：npm 包与 `dshGo` 原生入口清单（额度、显示管理与运行日志面板）。保持 `name`、patch 中的插件名和源码导出名一致。
 - `plugins/local-magpie-quota/cordis.patch.yml`：插件包所需的 Cordis 行补丁。此文件属于原生插件包内部依赖；不要因此把它当成 Cordis Web 插件，也不要改用 `plugin_manager` 安装。
-- `plugins/local-magpie-quota/lib/index.js`：运行时、Magpie HTTP 读取、字段整理、视图数据、活动面板订阅更新与两个面板的处理。
+- `plugins/local-magpie-quota/lib/index.js`：运行时、Magpie HTTP 读取、字段整理、视图数据、活动面板订阅更新与原生面板处理。
+- `plugins/local-magpie-quota/lib/visibility.js`：稳定项目键、分页与本地显示偏好存取。
 - `plugins/local-magpie-quota/lib/log.js`：进程内环形日志（`MAGPIE_QUOTA_LOG=1` 时镜像到 console）。只记录代码、计数、状态码与耗时。
 - `plugins/local-magpie-quota/test/*.test.mjs`：离线测试；使用虚构夹具，不使用真实账户或额度数据。
 - `.github/workflows/demo-build.yml`：`demo` 分支的流水线——离线测试、dsh-go `sdk/plugin-kit` 检查器、`npm pack` 与 zip，作为这一轮运行的构建产物（Artifacts）上传，不发布 Release。
@@ -62,7 +65,7 @@ npm test
 node "<dsh-go>/sdk/plugin-kit/bin/check.mjs" . --load --lang zh
 ```
 
-当前记录：Node v24.22.1 下 14 项离线测试全部通过（`test/normalize.test.mjs` 8 项 + `test/log.test.mjs` 6 项），包括动作直接读取、并发合并、失败保留缓存。CI（`.github/workflows/demo-build.yml`）会在 Node 24 上重跑 `npm test`，并稀疏检出 `ccch1mneyyy/dsh-go` 的 `sdk/plugin-kit` 运行检查器。
+0.0.3 基线：Node v24.22.1 下 14 项离线测试全部通过（`test/normalize.test.mjs` 8 项 + `test/log.test.mjs` 6 项），包括动作直接读取、并发合并、失败保留缓存。CI（`.github/workflows/demo-build.yml`）会在 Node 24 上重跑 `npm test`，并稀疏检出 `ccch1mneyyy/dsh-go` 的 `sdk/plugin-kit` 运行检查器。
 
 检查器会把绑定到 `data.sections` / `data.lines` 的动态 accordion 报为“没有一项能画”，因为其 `--load` 调用面板 view 时不订阅 panel data feed，未提供数据样例；入口和宿主半侧可通过该检查。此提示是已知检查器覆盖限制，不可隐瞒，也不可改写成“检查器全绿”；CI 中该步骤为 `continue-on-error`，结论写在 job summary 与产物里的 `check.txt`。0.0.3 的目标设备显示与刷新已由用户实测确认可用，详见 `docs/demo-0.0.3.md`。
 

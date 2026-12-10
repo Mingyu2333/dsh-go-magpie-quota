@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, buildSections, normalizeMagpieResponse, resetStateForTest } from '../lib/index.js'
 
 // 这些只是单元测试夹具，不会进入插件运行时或被显示成真实额度。
@@ -7,13 +10,19 @@ test('manual refresh starts one GET, updates the panel, and retains cache on fai
   resetStateForTest()
   const originalGateway = process.env.MAGPIE_GATEWAY_URL
   const originalFetch = globalThis.fetch
+  const originalHome = process.env.DSH_HOME
+  const home = await mkdtemp(join(tmpdir(), 'magpie-quota-test-'))
+  process.env.DSH_HOME = home
   let cancel
-  t.after(() => {
+  t.after(async () => {
     cancel?.()
     globalThis.fetch = originalFetch
     if (originalGateway === undefined) delete process.env.MAGPIE_GATEWAY_URL
     else process.env.MAGPIE_GATEWAY_URL = originalGateway
+    if (originalHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = originalHome
     resetStateForTest()
+    await rm(home, { recursive: true, force: true })
   })
   process.env.MAGPIE_GATEWAY_URL = 'http://127.0.0.1:3425'
   const registrations = { panels: new Map(), strips: new Map() }
