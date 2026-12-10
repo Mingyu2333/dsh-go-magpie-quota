@@ -603,16 +603,47 @@ export function apply(ctx) {
   ].join(' '))
 
   ctx.inject(['dshGo'], (ctx) => {
-    // 状态条只作为面板入口；0.0.2 仍不冒充当前模型名称。
+    // The native composer has separate capsule and strip slots. An empty strip
+    // is not rendered; keep its panel binding so tapping the expanded strip opens it.
+    const stripSubscribers = new Set()
+    const expandedStrips = new Set()
+    const maxExpandedSessions = 128
     let stripLogged = false
+
+    function emitStrip({ key, locale, emit }) {
+      try {
+        const text = expandedStrips.has(key) ? (locale === 'en' ? 'Magpie balance' : 'Magpie余额') : ''
+        emit({ text, icon: 'wallet' })
+      } catch {
+        warn('strip.emit.failed', 'code=emit-error')
+      }
+    }
+
     ctx.dshGo.strip('magpie-quota-strip', (scope, emit, caps) => {
       const locale = languageOf(caps?.locale)
       if (!stripLogged) {
         stripLogged = true
-        info('strip.render', `locale=${locale}`)
+        info('strip.render', 'locale=' + locale)
       }
-      emit({ text: locale === 'en' ? 'Magpie balance' : 'Magpie余额', icon: 'wallet' })
-      return () => {}
+      const subscriber = { key: scopeKey(scope), locale, emit }
+      stripSubscribers.add(subscriber)
+      emitStrip(subscriber)
+      return () => stripSubscribers.delete(subscriber)
+    })
+
+    ctx.dshGo.on('magpie-quota-toggle', (scope) => {
+      const key = scopeKey(scope)
+      let evicted
+      if (!expandedStrips.delete(key)) {
+        expandedStrips.add(key)
+        if (expandedStrips.size > maxExpandedSessions) {
+          evicted = expandedStrips.values().next().value
+          expandedStrips.delete(evicted)
+        }
+      }
+      for (const subscriber of stripSubscribers) {
+        if (subscriber.key === key || subscriber.key === evicted) emitStrip(subscriber)
+      }
     })
 
     // 面板初次打开只读内存缓存，不在空闲或打开“全部功能”时自动请求。
