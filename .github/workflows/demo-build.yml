@@ -1,17 +1,7 @@
-# demo 分支的打包流水线：跑离线测试、用 dsh-go 自带的检查器核对原生界面，
-# 然后把插件打成可直接安装的 tgz / zip，作为构建产物（artifact）附在这一轮运行上。
-#
-# 用法：Actions → demo-build → 选最近一次运行 → Artifacts → local-magpie-quota-package
-#   local-magpie-quota-0.0.3.tgz   直接安装：
-#     dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.3.tgz
-#   local-magpie-quota-0.0.3.zip   解压后按目录安装
-#   check.txt                      检查器原始输出（含已知的动态绑定提示）
-#
-# 检查器分两步：
-#   1) 清单与静态视图（硬门禁，失败让流水线变红）
-#   2) --load 加载宿主半侧（对 accordion.items 的动态绑定会误报“没有一项能画”，
-#      这是检查器不订阅 panel data feed 的覆盖限制，因此 continue-on-error，
-#      结果写进 job summary 与 check.txt）
+# demo 流水线：跑离线测试和 dsh-go SDK 检查，提供两个独立文件。
+# Actions → demo-build → 对应运行 → Artifacts（需要登录 GitHub）：
+# - local-magpie-quota-<version>.tgz：下载后直接安装，不套 ZIP。
+# - check.txt：单独的检查报告，保留已知的动态绑定诊断。
 
 name: demo-build
 
@@ -53,6 +43,7 @@ jobs:
           test -f "$KIT"
 
       - name: Check manifest and static views
+        shell: bash
         run: |
           mkdir -p .tmp/check
           node "$KIT" "$PLUGIN_DIR" --lang zh | tee .tmp/check/manifest.txt
@@ -78,22 +69,27 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package plugin
+        id: package_plugin
         working-directory: plugins/local-magpie-quota
+        shell: bash
         run: |
-          npm pack --ignore-scripts
-          TARBALL="$(ls local-magpie-quota-*.tgz | head -n1)"
-          NAME="${TARBALL%.tgz}"
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp "$TARBALL" "$GITHUB_WORKSPACE/dist/"
-          # 备用形态：解压即可用的目录，方便按路径安装或直接看文件。
-          mkdir -p "$GITHUB_WORKSPACE/dist/$NAME"
-          cp package.json cordis.patch.yml README.md "$GITHUB_WORKSPACE/dist/$NAME/"
-          cp -R lib test "$GITHUB_WORKSPACE/dist/$NAME/"
-          (cd "$GITHUB_WORKSPACE/dist" && zip -qr "$NAME.zip" "$NAME")
-          ls -l "$GITHUB_WORKSPACE/dist"
+          out="$GITHUB_WORKSPACE/dist"
+          version="$(node -p "require('./package.json').version")"
+          filename="local-magpie-quota-$version.tgz"
+          archive="$out/$filename"
+          mkdir -p "$out"
+          npm pack --ignore-scripts --pack-destination "$out"
+          test -s "$archive"
+          members="$RUNNER_TEMP/local-magpie-quota-members.txt"
+          tar -tzf "$archive" > "$members"
+          for member in package/package.json package/cordis.patch.yml package/lib/index.js package/lib/log.js package/lib/visibility.js; do
+            grep -Fx -- "$member" "$members"
+          done
+          sum="$(sha256sum -- "$archive")"
+          printf 'path=dist/%s\nfilename=%s\nsha256=%s\n' "$filename" "$filename" "${sum%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Write checker report into the artifacts
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p dist
           {
@@ -107,8 +103,44 @@ jobs:
             cat .tmp/check/load.txt 2>/dev/null || echo '(not produced)'
           } > dist/check.txt
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload standalone install package
+        id: upload_package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: local-magpie-quota-package
-          path: dist/*
+          path: ${{ steps.package_plugin.outputs.path }}
+          archive: false
           if-no-files-found: error
+
+      - name: Upload standalone checker report
+        id: upload_report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: dist/check.txt
+          archive: false
+          if-no-files-found: error
+
+      - name: Verify the raw package upload and link downloads
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          TGZ_NAME: ${{ steps.package_plugin.outputs.filename }}
+          TGZ_SHA256: ${{ steps.package_plugin.outputs.sha256 }}
+          TGZ_URL: ${{ steps.upload_package.outputs.artifact-url }}
+          UPLOADED_SHA256: ${{ steps.upload_package.outputs.artifact-digest }}
+          CHECK_URL: ${{ steps.upload_report.outputs.artifact-url }}
+        run: |
+          if [[ -n "$TGZ_NAME" ]]; then
+            test -n "$TGZ_URL"
+            test -n "$TGZ_SHA256"
+            test "$TGZ_SHA256" = "${UPLOADED_SHA256#sha256:}"
+          fi
+          {
+            echo '### Downloads (GitHub sign-in required)'
+            if [[ -n "$TGZ_URL" ]]; then
+              printf '\n- [%s](%s) — SHA-256: %s\n' "$TGZ_NAME" "$TGZ_URL" "$TGZ_SHA256"
+            fi
+            if [[ -n "$CHECK_URL" ]]; then
+              printf '\n- [check.txt](%s)\n' "$CHECK_URL"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -6,11 +6,13 @@
 
 这是 dsh-go 手机 App 的原生插件项目，不是 Cordis / Harness Web 插件。插件只读取 Magpie 提供的额度快照，不直接调用供应商、不保存供应商凭据，也不负责修改账户或额度。
 
-当前演示包为 `local-magpie-quota`，版本 `0.0.4`。源码位置：`plugins/local-magpie-quota/`；需求以 `docs/requirements.zh-CN.md` 为主，英文版在 `docs/requirements.md`；参考入口在 `docs/references.md`；最近真机验证结果与手机测试清单见 `docs/demo-0.0.3.md`（0.0.1、0.0.2 的记录保留在各自报告中）。
+当前演示包为 `local-magpie-quota`，版本 `0.0.5`。源码位置：`plugins/local-magpie-quota/`；需求以 `docs/requirements.zh-CN.md` 为主，英文版在 `docs/requirements.md`；参考入口在 `docs/references.md`；早期真机验证结果与手机测试清单见 `docs/demo-0.0.3.md`（0.0.1、0.0.2 的记录保留在各自报告中）。
 
-已实现的 Demo 范围：状态条入口；对话详情插件页签及“全部功能”面板；手动刷新 Magpie；进程内缓存；默认收起的动态额度组；百分比窗口显示已用进度与剩余百分比；余额／积分按返回值显示；如返回 `runsOut` / `runsOutAt` 则显示到期提示；失败时保留缓存并展示错误状态（带短错误码）；**运行日志面板**（进程内环形缓冲，可复制）。App 的 accordion 最多 8 组；超过时显示前 7 项和一项省略提示。
+已实现的 Demo 范围：输入框余额胶囊可展开状态条入口；对话详情插件页签及“全部功能”面板；手动刷新 Magpie；进程内缓存；默认收起的动态额度组；百分比窗口显示已用进度与剩余百分比；余额／积分按返回值显示；如返回 `runsOut` / `runsOutAt` 则显示到期提示；失败时保留缓存并展示错误状态（带短错误码）；**运行日志面板**（进程内环形缓冲，可复制）。App 的 accordion 最多 8 组；超过时显示前 7 项和一项省略提示。
 
 0.0.4 新增：逐项管理显示与引擎级持久偏好；进度条旁显示已用／总额。设置只保存项目哈希键，不保存额度快照。
+
+0.0.5 合入 PR #3 的输入框胶囊；独立 PR 版本已由用户确认通过手机测试，联合包仍待复验。
 
 尚未实现：聊天活动触发刷新与 5 分钟节流；当前模型读取；本轮 token 统计；模型与共享额度的关联；跨进程持久缓存。不要仅凭计划、旧会话或本指南声称这些功能已实现。
 
@@ -31,7 +33,7 @@
 - `plugins/local-magpie-quota/lib/visibility.js`：稳定项目键、分页与本地显示偏好存取。
 - `plugins/local-magpie-quota/lib/log.js`：进程内环形日志（`MAGPIE_QUOTA_LOG=1` 时镜像到 console）。只记录代码、计数、状态码与耗时。
 - `plugins/local-magpie-quota/test/*.test.mjs`：离线测试；使用虚构夹具，不使用真实账户或额度数据。
-- `.github/workflows/demo-build.yml`：`demo` 分支的流水线——离线测试、dsh-go `sdk/plugin-kit` 检查器、`npm pack` 与 zip，作为这一轮运行的构建产物（Artifacts）上传，不发布 Release。
+- `.github/workflows/demo-build.yml`：`demo` 分支的流水线——离线测试、dsh-go `sdk/plugin-kit` 检查器与 `npm pack`。原始 `.tgz` 和 `check.txt` 分别上传为 Actions 构建产物，不生成外层 ZIP、不发布 Release。
 - `docs/requirements*.md`：整体需求边界；`docs/references.md`：上游核验入口；`docs/demo-0.0.3.md`：当前验证记录与手机测试清单。
 
 dsh-go 原生插件安装在引擎主机的 `$DSH_HOME/dsh-go/plugins/`，本机 profile 使用 `web`；典型命令为 `dsh plugin --profile web add <插件目录 | tgz>`。这是有副作用的本机安装，不应在用户只要求提交代码时擅自执行。代码更新之后需在 App「引擎」页重启引擎才会加载新 `lib/` 逻辑；安装链接指向目录，不能删除源码目录。

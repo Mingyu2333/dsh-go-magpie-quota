@@ -21,7 +21,7 @@ import {
 
 test('plugin identifies its demo version', () => {
   assert.equal(name, 'local-magpie-quota')
-  assert.equal(version, '0.0.4')
+  assert.equal(version, '0.0.5')
 })
 
 test('log ring drops the oldest entries at capacity', () => {

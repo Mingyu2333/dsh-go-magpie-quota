@@ -1,4 +1,4 @@
-// Magpie 余额 Demo 0.0.4：只读 Magpie 网关，不直接访问供应商。
+// Magpie 余额 Demo 0.0.5：只读 Magpie 网关，不直接访问供应商。
 //
 // 0.0.3 修复手动刷新：面板动作直接发起一次 GET，并更新当前面板订阅；
 // 不再假定 `{ refresh: true }` 会重建 data feed。日志仍不含账户、额度或响应正文。
@@ -17,7 +17,7 @@ import {
 } from './log.js'
 import { createVisibilityStore, entryVisibilityKey, visibilityPage } from './visibility.js'
 
-const VERSION = '0.0.4'
+const VERSION = '0.0.5'
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425'
 const QUOTA_PATH = '/v1/magpie/quotas'
 const MAX_RESPONSE_BYTES = 512 * 1024

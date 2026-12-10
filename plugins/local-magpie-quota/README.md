@@ -1,6 +1,6 @@
-# Magpie Quota · Demo 0.0.4
+# Magpie Quota · Demo 0.0.5
 
-这是 dsh-go 手机原生插件的测试版：在 0.0.3 的基础上加入逐项显示管理，以及进度条下的「已用 / 总额」。
+这是 dsh-go 手机原生插件的 0.0.5 测试版：保留 0.0.4 的项目显示管理和「已用 / 总额」，并合入通过手机测试的输入框余额胶囊。
 
 ## 已有基础功能
 
@@ -8,7 +8,7 @@
 - **「复制日志」按钮**：把最近日志（≤7000 字）写进剪贴板，可直接贴出来做汇报；另有「清空」「刷新」。
 - **手动刷新直接读取**：点击动作立即发起 Magpie GET，并向当前已打开的面板订阅推送读取中和最终结果；不再依赖 App 在动作后重建 data feed。进行中的读取会合并处理，避免重复请求。
 - **失败状态带短错误码**：例如 `[ECONNREFUSED]`、`[http-500]`，帮助区分「网关没起」和「网关返回错误」。
-- **GitHub Actions 打包**：`.github/workflows/demo-build.yml` 跑离线测试、用 dsh-go 自带检查器核对原生界面，并把 `tgz` / `zip` 作为这一轮运行的构建产物（Artifacts）附上。
+- **GitHub Actions 打包**：运行离线测试及 dsh-go SDK 检查，再把可直接安装的 `.tgz` 和检查报告 `check.txt` 分别上传，不生成外层 ZIP。
 
 ## 面板与入口
 
@@ -24,32 +24,27 @@
 
 ## 安装（手机本机引擎）
 
-从 [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml) 0.0.4 对应运行的 Artifacts 里下载 `local-magpie-quota-package.zip`，解出 `local-magpie-quota-0.0.4.tgz` 放到手机「下载」目录后：
+打开 [Actions · demo-build](https://github.com/Mingyu2333/dsh-go-magpie-quota/actions/workflows/demo-build.yml) 中 0.0.5 对应的运行，在 **Artifacts** 直接下载 `local-magpie-quota-0.0.5.tgz`，放到手机「下载」目录后：
 
 ```sh
 # 1. 在 App「终端」里执行：
-dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.4.tgz
+dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.5.tgz
 # 2. 改动的是 lib/ 代码，装完要在 App「引擎」页重启引擎才会加载
 ```
 
-`zip` 是备用形态（解压后按目录安装）：
-
-```sh
-cd /sdcard/Download && unzip local-magpie-quota-0.0.4.zip
-dsh plugin --profile web add /sdcard/Download/local-magpie-quota-0.0.4
-```
+安装包不需要解压；`check.txt` 是独立的检查报告，不用于安装。
 
 ## 数据源与日志开关
 
 - 默认只读 `http://127.0.0.1:3425/v1/magpie/quotas`；`MAGPIE_GATEWAY_URL` 是不带 `/v1/magpie/quotas` 的网关根地址。
 - 运行日志默认只在进程内保留；想在**引擎日志**里同时看到同样的行，设置 `MAGPIE_QUOTA_LOG=1`（也接受 `console` / `debug` / `on`）后重启引擎。
 
-## 0.0.4 的显示改动
+## 显示管理与用量
 
 - 额度面板或「全部功能」→「管理显示」：逐项隐藏／恢复项目，可翻页查看主面板放不下的条目；「显示全部」也会清除当前未出现项目的隐藏设置。设置保存在引擎主目录的 `dsh-go/plugin-state/local-magpie-quota/visibility.json`，只存哈希键；刷新、重排和引擎重启不重置。设置操作不查询 Magpie。完全同标识的记录共享一个开关，没提供可区分标识的记录继续显示。
 - 原进度条下显示「已用 / 总额」。有 `amount/limit` 时保留实际数量和单位；仅有百分比时用 `已用% / 100%` 表示。纯余额、文本和不限量窗口用文字展示，不推算具体总量。重置与到期提示不变。
 
-0.0.4 的新交互待手机实测，已确认的 0.0.3 真机记录保留不变。
+PR #3 的独立胶囊版已由用户确认通过；0.0.5 联合包待手机复验。
 
 ## 校验
 
@@ -77,3 +72,4 @@ node <dsh-go>/sdk/plugin-kit/bin/check.mjs . --load --lang zh
 - `0.0.2`：新增运行日志面板与复制；刷新状态带短错误码；CI 打包。
 - `0.0.3`：修复手动刷新；动作直接发起 GET，并推送结果到打开的面板订阅。
 - `0.0.4`：增加持久化的项目显示管理和进度条用量分子／分母。
+- `0.0.5`：合入余额胶囊；Actions 改为分别上传原始 `.tgz` 和 `check.txt`。
